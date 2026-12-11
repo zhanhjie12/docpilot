@@ -19,10 +19,10 @@ export function DocumentWorkspace({ documents, selectedId, onSelect, onUploaded,
   const orderedGroups = [...groups].sort(([first], [second]) => {
     return Number(second === "research") - Number(first === "research");
   });
-  return <section className="workspace-grid">
-    <div className="section-heading archive-heading"><h2>文档归档</h2><span className="count-pill">{documents.length}</span></div>
+  return <section className="workspace-grid" aria-labelledby="archive-title">
+    <div className="section-heading archive-heading"><h2 id="archive-title">文档归档</h2><span className="count-pill">{documents.length}</span></div>
     <DocumentUploader onUploaded={onUploaded} disabled={uploadDisabled} />
-    <div className="document-list">{!documents.length ? <div className="empty-state">上传一份文档开始分析。</div> : orderedGroups.map(([category, { label, items }]) => (
+    <div className="document-list">{!documents.length ? <p className="empty-state">归档中暂无文档</p> : orderedGroups.map(([category, { label, items }]) => (
       <section className="document-group" key={category}>
         <h3>{label}</h3>
         {items.map((document) => <button type="button" aria-pressed={selectedId === document.document_id}
@@ -30,7 +30,6 @@ export function DocumentWorkspace({ documents, selectedId, onSelect, onUploaded,
           onClick={() => onSelect(document.document_id)}>
           <span className="file-mark">{document.filename.split(".").pop()?.toUpperCase()}</span>
           <span className="document-copy"><strong title={document.display_name}>{document.display_name}</strong><small>{documentStatus[document.status]}</small></span>
-          <span className={`status-dot ${document.status}`} />
         </button>)}
       </section>
     ))}</div>

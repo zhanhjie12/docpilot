@@ -36,7 +36,10 @@ export function DocumentUploader({ onUploaded, disabled = false }: { onUploaded:
           void submit(file);
         }} />
       <span className="upload-icon" aria-hidden="true">+</span>
-      <strong>{busy ? "正在上传…" : disabled ? "请等待当前任务完成" : "上传 PDF、DOCX、MD、TXT"}</strong>
+      <span className="upload-copy">
+        <strong>{busy ? "正在上传…" : disabled ? "请等待当前任务完成" : "上传文档"}</strong>
+        <small>PDF、DOCX、MD、TXT</small>
+      </span>
     </label>
     {message && <p className="inline-message" role="status">{message}</p>}
   </div>;

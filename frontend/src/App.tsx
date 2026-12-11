@@ -102,7 +102,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [health, setHealth] = useState<HealthState>("checking");
-  const workspaceRef = useRef<HTMLDivElement>(null);
+  const toolNavRef = useRef<HTMLElement>(null);
   // 切换文档时让上一份文档的异步响应失效。
   const viewEpoch = useRef(0);
 
@@ -451,9 +451,10 @@ export default function App() {
 
   function switchTool(tool: WorkspaceTool) {
     setActiveTool(tool);
-    const workspace = workspaceRef.current;
-    if (workspace && (window.matchMedia("(max-width: 760px)").matches || workspace.getBoundingClientRect().top < 90)) {
-      window.requestAnimationFrame(() => workspace.scrollIntoView({ block: "start" }));
+    // 从面板内跳转时，把工具选择区带回视口。
+    const nav = toolNavRef.current;
+    if (nav && nav.getBoundingClientRect().top < 100) {
+      window.requestAnimationFrame(() => nav.scrollIntoView({ block: "start" }));
     }
   }
 
@@ -485,11 +486,13 @@ export default function App() {
 
   return <div className="app-shell">
     <header className="topbar">
-      <div className="brand"><span className="brand-mark">D</span><span>DocPilot</span></div>
-      <h1 className="environment">文档工作台</h1>
+      <div className="brand">
+        <span className="brand-mark" aria-hidden="true">D</span>
+        <div><span className="brand-name">DocPilot</span><h1>文档工作台</h1></div>
+      </div>
       <div className="topbar-actions">
         {health !== "connected" && <div className={`health ${health}`} aria-live="polite">
-          <span />{health === "disconnected" ? "后端未就绪" : "正在检查后端"}
+          {health === "disconnected" ? "后端未就绪" : "正在检查后端"}
         </div>}
         {evidence && <button type="button" className="evidence-toggle" aria-haspopup="dialog"
           onClick={() => setEvidence({ ...evidence, open: true })}>原文证据 <span>{evidence.items.length}</span></button>}
@@ -497,22 +500,15 @@ export default function App() {
     </header>
     <main className="page">
       {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => setError("")} aria-label="关闭错误提示">×</button></div>}
-      <div className={`main-grid${selected ? "" : " without-document"}`}>
-        {selected && <nav className="workspace-rail" aria-label="文档工具">
-          <span className="rail-label">文档工具</span>
-          <div className="rail-tools">
-            {tools.map(({ id, title }) => <button key={id} type="button" className="rail-tool" aria-pressed={visibleTool === id}
-              onClick={() => switchTool(id)}>{isResearch && id === "analysis" ? "论文速读" : title}</button>)}
-          </div>
-        </nav>}
+      <div className="main-grid">
         <DocumentWorkspace documents={documents} selectedId={selectedId} onSelect={selectDocument} onUploaded={handleUploaded}
           uploadDisabled={taskRunning} nextCursor={nextCursor} loadingMore={loadingMore} onLoadMore={() => void loadMoreDocuments()} />
-        <div className="detail-column" ref={workspaceRef}>
+        <div className="detail-column">
           {selected ? <>
             <section className="detail-card">
               <div className="detail-header">
                 <div><span className="eyebrow">{selected.archive?.label ?? "当前文档"}</span><h2>{selected.display_name}</h2>{selected.display_name !== selected.filename && <p>{selected.filename}</p>}</div>
-                <span className={`large-status ${selected.status}`}><span className={`status-dot ${selected.status}`} aria-hidden="true" />{documentStatus[selected.status]}</span>
+                <span className={`large-status ${selected.status}`}>{documentStatus[selected.status]}</span>
               </div>
               {!!selected.archive?.tags.length && <div className="archive-tags">{selected.archive.tags.map((tag) => <span key={tag}>{tag}</span>)}</div>}
               {selected.document_type === "contract" && (visibleTool === "review" || visibleTool === "screen") && <>
@@ -532,66 +528,76 @@ export default function App() {
                 </details>}
               </>}
             </section>
+            <nav className="tool-nav" aria-label="文档工具" ref={toolNavRef}>
+              {tools.map(({ id, title }) => <button key={id} type="button" className="tool-tab" aria-pressed={visibleTool === id}
+                onClick={() => switchTool(id)}>{isResearch && id === "analysis" ? "论文速读" : title}</button>)}
+            </nav>
             <WorkflowTimeline task={task} />
-            {visibleTool === "analysis" && <DocumentAnalysisPanel key={`${selected.document_id}:${selected.latest_version_id}:${selected.status === "indexed" ? "parsed" : selected.status}`}
-              document={selected} onCompare={isResearch ? () => switchTool("paper-compare") : undefined} />}
-            {selected.document_type === "contract" && <>
-            <section id="tool-screen" className="tool-card" hidden={visibleTool !== "screen"}>
-              <div className="section-heading"><h2>按合同金额筛选</h2></div>
-              <form className="form-row" onSubmit={(event) => { event.preventDefault(); void runScreen(); }}>
-                <input aria-label="最低合同金额（元）" type="number" min="0" step="any" placeholder="金额大于（元）" value={amount} onChange={(event) => setAmount(event.target.value)} />
-                <button type="submit" disabled={actionDisabled || !amount.trim()}>开始筛选</button>
-              </form>
-              <label className="deep-analysis-option"><input type="checkbox" checked={deepAnalysis} onChange={(event) => setDeepAnalysis(event.target.checked)} />自动审阅命中的合同</label>
-              <details className="screen-scope"><summary>筛选文档（已选 {currentScreenDocumentIds.length} 份，最多 20 份）</summary>
-                <div className="screen-scope-list">{documents.filter((item) => item.document_type === "contract" && item.status === "indexed").map((item) => <label key={item.document_id}>
-                  <input type="checkbox" checked={currentScreenDocumentIds.includes(item.document_id)} onChange={() => {
-                    // 没有显式选择时从当前文档开始，再应用本次勾选变化。
-                    const current = currentScreenDocumentIds;
-                    const next = current.includes(item.document_id) ? current.filter((id) => id !== item.document_id) : [...current, item.document_id];
-                    if (next.length > 0 && next.length <= 20) setScreenDocumentIds(next);
-                  }} />{item.display_name}
-                </label>)}</div>
-              </details>
-              {screening && <div className="screen-result"><div className="result-strip">共 {screening.total} 份文档，{screening.matched} 份符合条件</div>
-                {screening.items.map((item) => <div className="screen-result-item" key={item.document_id}>
-                  <strong>{documents.find((documentItem) => documentItem.document_id === item.document_id)?.display_name ?? item.document_id}</strong>
-                  <span>{item.missing_fields.length ? "无依据 · 无法判断" : item.matched ? "符合条件" : "未符合条件"}</span>
-                  <small>{item.missing_fields.length ? `缺少字段：${item.missing_fields.map((field) => screeningFieldLabel[field] ?? field).join("、")}` : item.matched_conditions.length ? `命中条件：${item.matched_conditions.map((field) => screeningFieldLabel[field] ?? field).join("、")}` : "没有满足筛选条件"}</small>
-                  {item.review_task_id && <button type="button" onClick={() => void openScreenReview(item)}>打开审阅</button>}
-                </div>)}
-              </div>}
-            </section>
-            <section id="tool-review" className="tool-card" hidden={visibleTool !== "review"}>
-              <div className="section-heading"><h2>按规则检查合同风险</h2><button onClick={runReview} disabled={actionDisabled || supplementing}>开始审阅</button></div>
-              {reviewId && <ReviewWorkspace key={task?.task_type === "review" ? task.task_id : reviewId} findings={findings} reviewId={reviewId} workflow={workflow} decidingId={decidingId} exporting={exporting} closingUnresolved={closingUnresolved} closedUnresolved={closedUnresolved} supplementing={supplementing} ocrPages={ocrPages} onSupplement={(page, quote, note) => void addReviewEvidence(page, quote, note)} onDecision={(finding, decision, note) => void decide(finding, decision, note)} onExport={(format) => void exportReport(format)} onShowEvidence={showEvidence} onCloseUnresolved={(note) => void closeUnresolved(note)} />}
-            </section></>}
-            <section id="tool-ask" className="tool-card" hidden={visibleTool !== "ask"}>
-              <div className="section-heading"><h2>询问当前文档</h2></div>
-              {selected.status === "parsed" && <p className="muted">索引完成后即可提问。原文和分析已可查看。</p>}
-              <form className="form-row" onSubmit={(event) => { event.preventDefault(); void ask(); }}>
-                <input aria-label="文档问题" placeholder="例如：付款条件是什么？" value={question} onChange={(event) => setQuestion(event.target.value)} />
-                <button type="submit" disabled={busy || selected.status !== "indexed" || !question.trim()}>{busy ? "正在分析…" : "提问"}</button>
-              </form>
-              {answer && <div className="answer">
-                {answer.answer_source === "llm" && <strong>AI 证据回答</strong>}
-                <p role="status">{answer.answer ?? answer.reason ?? "无依据。当前证据不足以回答这个问题。"}</p>
-                {answer.model_status === "unavailable" && <small>模型暂不可用，已返回规则核验结果。</small>}
-                {answer.model_status === "unverified" && <small>模型摘录未通过原文核验，已返回规则核验结果。</small>}
-                {answer.citations.length > 0 && <button type="button" className="secondary-action" aria-haspopup="dialog"
-                  onClick={() => showEvidence(answer.citations)}>查看 {answer.citations.length} 条原文证据</button>}
-              </div>}
-            </section>
-            <div id="tool-check" hidden={visibleTool !== "check"}>
-              <DocumentCheckPanel key={selected.document_id} documents={documents} selected={selected} onShowEvidence={showEvidence} />
+            <div className="tool-content">
+              {visibleTool === "analysis" && <DocumentAnalysisPanel key={`${selected.document_id}:${selected.latest_version_id}:${selected.status === "indexed" ? "parsed" : selected.status}`}
+                document={selected} onCompare={isResearch ? () => switchTool("paper-compare") : undefined} />}
+              {selected.document_type === "contract" && <>
+              <section id="tool-screen" className="tool-card" hidden={visibleTool !== "screen"}>
+                <div className="section-heading"><h2>按合同金额筛选</h2></div>
+                <form className="form-row" onSubmit={(event) => { event.preventDefault(); void runScreen(); }}>
+                  <input aria-label="最低合同金额（元）" type="number" min="0" step="any" placeholder="金额大于（元）" value={amount} onChange={(event) => setAmount(event.target.value)} />
+                  <button type="submit" disabled={actionDisabled || !amount.trim()}>开始筛选</button>
+                </form>
+                <label className="deep-analysis-option"><input type="checkbox" checked={deepAnalysis} onChange={(event) => setDeepAnalysis(event.target.checked)} />自动审阅命中的合同</label>
+                <details className="screen-scope"><summary>筛选文档（已选 {currentScreenDocumentIds.length} 份，最多 20 份）</summary>
+                  <div className="screen-scope-list">{documents.filter((item) => item.document_type === "contract" && item.status === "indexed").map((item) => <label key={item.document_id}>
+                    <input type="checkbox" checked={currentScreenDocumentIds.includes(item.document_id)} onChange={() => {
+                      // 没有显式选择时从当前文档开始，再应用本次勾选变化。
+                      const current = currentScreenDocumentIds;
+                      const next = current.includes(item.document_id) ? current.filter((id) => id !== item.document_id) : [...current, item.document_id];
+                      if (next.length > 0 && next.length <= 20) setScreenDocumentIds(next);
+                    }} />{item.display_name}
+                  </label>)}</div>
+                </details>
+                {screening && <div className="screen-result"><div className="result-strip">共 {screening.total} 份文档，{screening.matched} 份符合条件</div>
+                  {screening.items.map((item) => <div className="screen-result-item" key={item.document_id}>
+                    <strong>{documents.find((documentItem) => documentItem.document_id === item.document_id)?.display_name ?? item.document_id}</strong>
+                    <span>{item.missing_fields.length ? "无依据 · 无法判断" : item.matched ? "符合条件" : "未符合条件"}</span>
+                    <small>{item.missing_fields.length ? `缺少字段：${item.missing_fields.map((field) => screeningFieldLabel[field] ?? field).join("、")}` : item.matched_conditions.length ? `命中条件：${item.matched_conditions.map((field) => screeningFieldLabel[field] ?? field).join("、")}` : "没有满足筛选条件"}</small>
+                    {item.review_task_id && <button type="button" onClick={() => void openScreenReview(item)}>打开审阅</button>}
+                  </div>)}
+                </div>}
+              </section>
+              <section id="tool-review" className="tool-card" hidden={visibleTool !== "review"}>
+                <div className="section-heading"><h2>按规则检查合同风险</h2><button onClick={runReview} disabled={actionDisabled || supplementing}>开始审阅</button></div>
+                {reviewId && <ReviewWorkspace key={task?.task_type === "review" ? task.task_id : reviewId} findings={findings} reviewId={reviewId} workflow={workflow} decidingId={decidingId} exporting={exporting} closingUnresolved={closingUnresolved} closedUnresolved={closedUnresolved} supplementing={supplementing} ocrPages={ocrPages} onSupplement={(page, quote, note) => void addReviewEvidence(page, quote, note)} onDecision={(finding, decision, note) => void decide(finding, decision, note)} onExport={(format) => void exportReport(format)} onShowEvidence={showEvidence} onCloseUnresolved={(note) => void closeUnresolved(note)} />}
+              </section></>}
+              <section id="tool-ask" className="tool-card" hidden={visibleTool !== "ask"}>
+                <div className="section-heading"><h2>询问当前文档</h2></div>
+                {selected.status === "parsed" && <p className="muted">索引完成后即可提问。原文和分析已可查看。</p>}
+                <form className="form-row" onSubmit={(event) => { event.preventDefault(); void ask(); }}>
+                  <input aria-label="文档问题" placeholder="例如：付款条件是什么？" value={question} onChange={(event) => setQuestion(event.target.value)} />
+                  <button type="submit" disabled={busy || selected.status !== "indexed" || !question.trim()}>{busy ? "正在分析…" : "提问"}</button>
+                </form>
+                {answer && <div className="answer">
+                  {answer.answer_source === "llm" && <strong>AI 证据回答</strong>}
+                  <p role="status">{answer.answer ?? answer.reason ?? "无依据。当前证据不足以回答这个问题。"}</p>
+                  {answer.model_status === "unavailable" && <small>模型暂不可用，已返回规则核验结果。</small>}
+                  {answer.model_status === "unverified" && <small>模型摘录未通过原文核验，已返回规则核验结果。</small>}
+                  {answer.citations.length > 0 && <button type="button" className="secondary-action" aria-haspopup="dialog"
+                    onClick={() => showEvidence(answer.citations)}>查看 {answer.citations.length} 条原文证据</button>}
+                </div>}
+              </section>
+              <div id="tool-check" hidden={visibleTool !== "check"}>
+                <DocumentCheckPanel key={selected.document_id} documents={documents} selected={selected} onShowEvidence={showEvidence} />
+              </div>
+              {visibleTool === "paper-compare" && <PaperComparisonPanel key={selected.document_id}
+                documents={documents} currentId={selected.document_id} />}
+              {(selected.document_type === "policy" || selected.document_type === "tender" || selected.document_type === "bid") &&
+                <div id={selected.document_type === "policy" ? "tool-policy" : "tool-tender"} hidden={visibleTool !== "policy" && visibleTool !== "tender"}>
+                  <BusinessAnalysisPanel key={selected.document_id} documents={documents} selected={selected} onShowEvidence={showEvidence} />
+                </div>}
             </div>
-            {visibleTool === "paper-compare" && <PaperComparisonPanel key={selected.document_id}
-              documents={documents} currentId={selected.document_id} />}
-            {(selected.document_type === "policy" || selected.document_type === "tender" || selected.document_type === "bid") &&
-              <div id={selected.document_type === "policy" ? "tool-policy" : "tool-tender"} hidden={visibleTool !== "policy" && visibleTool !== "tender"}>
-                <BusinessAnalysisPanel key={selected.document_id} documents={documents} selected={selected} onShowEvidence={showEvidence} />
-              </div>}
-          </> : <div className="empty-detail">上传或选择文档后开始分析。</div>}
+          </> : <section className="empty-detail">
+            <div className="empty-icon" aria-hidden="true" />
+            <h2>先添加一份文档</h2>
+            <p>上传文档后，可阅读原文、分析要点并核对问答证据。</p>
+          </section>}
         </div>
       </div>
     </main>
