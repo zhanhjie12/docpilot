@@ -238,7 +238,7 @@ def test_openapi_matches_documented_paths_and_request_shapes(client):
         for method in operations
         if method in {"get", "post"}
     }
-    assert len(documented) == 26
+    assert len(documented) == 36
     assert documented == published
 
     def resolve(spec):
@@ -263,12 +263,13 @@ def test_openapi_matches_documented_paths_and_request_shapes(client):
     assert screening_body["properties"]["document_ids"]["maxItems"] == 20
 
     success_statuses = {
-        ("post", "/api/v1/auth/register"): "201",
         ("post", "/api/v1/documents"): "202",
         ("post", "/api/v1/documents/{document_id}/reindex"): "202",
         ("post", "/api/v1/documents/screen"): "202",
         ("post", "/api/v1/chat/sessions"): "201",
         ("post", "/api/v1/reviews"): "202",
+        ("post", "/api/v1/reviews/{review_id}/supplement"): "202",
+        ("post", "/api/v1/document-checks"): "201",
     }
     for method, path in documented:
         operation = schema["paths"][path][method]

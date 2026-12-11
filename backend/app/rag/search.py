@@ -7,9 +7,10 @@ from collections.abc import Sequence
 from typing import Any
 
 from app.infrastructure.database import SQLiteDatabase
-from app.infrastructure.providers import EmbeddingProvider
+from app.infrastructure.providers import EmbeddingProvider, Reranker
 from app.rag.chunker import Chunk
 from app.rag.embeddings import deserialize_vector
+from app.rag.reranker import rerank
 from app.rag.retriever import (
     RetrievedChunk,
     reciprocal_rank_fusion,
@@ -120,8 +121,10 @@ def search_chunks(
     top_k: int = 5,
     embedding_provider: EmbeddingProvider | None = None,
     min_vector_score: float = 0.25,
+    reranker: Reranker | None = None,
+    rerank_candidates: int = 20,
 ) -> list[RetrievedChunk]:
-    """Search only the explicit document scope and fall back to lexical ranking."""
+    """在指定范围召回候选，再按配置重排；模型失败时保留原顺序。"""
 
     # 先执行词法检索作为稳定基线；向量服务故障时仍能返回可解释结果。
     if top_k <= 0:
@@ -138,40 +141,40 @@ def search_chunks(
 
     candidate_limit = max(20, top_k * 4)
     lexical = retrieve(chunks, question, top_k=candidate_limit)
-    if embedding_provider is None:
-        return lexical[:top_k]
-
-    stored = _load_vectors(
-        db,
-        embedding_provider,
-        document_ids=document_scope,
-        version_ids=version_scope,
-    )
-    if not stored:
-        return lexical[:top_k]
-
-    try:
-        query_vectors = embedding_provider.embed([question])
-        if len(query_vectors) != 1:
-            raise ValueError("embedding provider returned the wrong query vector count")
-        vector = retrieve_by_vector(
-            stored,
-            query_vectors[0],
-            top_k=candidate_limit,
-            min_score=min_vector_score,
+    vector = []
+    if embedding_provider is not None:
+        stored = _load_vectors(
+            db,
+            embedding_provider,
+            document_ids=document_scope,
+            version_ids=version_scope,
         )
-    except Exception as exc:  # retrieval remains available if a remote model is down
-        logger.warning(
-            "Vector query failed; using lexical retrieval provider=%s model=%s error=%s",
-            embedding_provider.provider_name,
-            embedding_provider.model_name,
-            type(exc).__name__,
-        )
-        return lexical[:top_k]
+        if stored:
+            try:
+                query_vectors = embedding_provider.embed([question])
+                if len(query_vectors) != 1:
+                    raise ValueError("embedding provider returned the wrong query vector count")
+                vector = retrieve_by_vector(
+                    stored, query_vectors[0], top_k=candidate_limit, min_score=min_vector_score,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Vector query failed; using lexical retrieval provider=%s model=%s error=%s",
+                    embedding_provider.provider_name,
+                    embedding_provider.model_name,
+                    type(exc).__name__,
+                )
 
-    # 两路都有结果时用 RRF 合并，否则返回可用的单路结果。
+    # 开启重排时先保留更宽的候选池，确保 Top K 外的结果有机会前移。
     if lexical and vector:
-        return reciprocal_rank_fusion((lexical, vector), top_k=top_k)
-    if vector:
-        return vector[:top_k]
-    return lexical[:top_k]
+        fused_limit = max(top_k, rerank_candidates) if reranker is not None else top_k
+        candidates = reciprocal_rank_fusion((lexical, vector), top_k=fused_limit)
+    else:
+        candidates = vector or lexical
+    if reranker is not None:
+        try:
+            return rerank(candidates, question, reranker, top_k=top_k, candidate_limit=rerank_candidates)
+        except Exception as exc:
+            # 仅记录错误类型，避免模型异常把文档片段或问题带入日志。
+            logger.warning("Rerank failed; using original ranking error=%s", type(exc).__name__)
+    return candidates[:top_k]

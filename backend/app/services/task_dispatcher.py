@@ -11,7 +11,7 @@ from typing import Any
 
 from app.core.config import Settings
 from app.infrastructure.database import SQLiteDatabase
-from app.infrastructure.providers import EmbeddingProvider, LLMProvider
+from app.infrastructure.providers import EmbeddingProvider, LLMProvider, Reranker
 from app.infrastructure.storage import ObjectStorage
 from app.infrastructure.tasks import Runner
 from app.services.document_ingestion import DocumentIngestionService
@@ -29,12 +29,15 @@ class TaskRunnerFactory:
         settings: Settings,
         embedding_provider: EmbeddingProvider | None,
         llm_provider: LLMProvider | None = None,
+        *,
+        reranker: Reranker | None = None,
     ) -> None:
         self.db = db
         self.storage = storage
         self.settings = settings
         self.embedding_provider = embedding_provider
         self.llm_provider = llm_provider
+        self.reranker = reranker
 
     def resolve(self, task_type: str, payload: dict[str, Any]) -> Runner | None:
         """Return a fresh runner, or ``None`` when the task type is unsupported."""
@@ -48,7 +51,14 @@ class TaskRunnerFactory:
             )
             return service.parse_version
         if task_type == "review":
-            return review_runner(self.db, payload, self.embedding_provider, self.llm_provider)
+            return review_runner(
+                self.db, payload, self.embedding_provider, self.llm_provider,
+                reranker=self.reranker, rerank_candidates=self.settings.rerank_candidates,
+            )
         if task_type == "screen":
-            return screen_runner(self.db, payload, self.embedding_provider)
+            return screen_runner(
+                self.db, payload, self.embedding_provider,
+                llm_provider=self.llm_provider,
+                reranker=self.reranker, rerank_candidates=self.settings.rerank_candidates,
+            )
         return None

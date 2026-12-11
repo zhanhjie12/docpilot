@@ -1,9 +1,4 @@
-"""密码哈希和 Bearer 访问令牌工具。
-
-认证模块只使用 Python 标准库：密码采用带随机盐的 PBKDF2，访问令牌采用
-HMAC-SHA256 签名的紧凑 JSON 格式。这样本地 MVP 不需要额外安装 JWT 库，
-同时保留了后续替换为成熟身份服务的边界。
-"""
+"""已有 API 客户端的 Bearer 访问令牌工具。"""
 
 from __future__ import annotations
 
@@ -16,13 +11,11 @@ import time
 from typing import Any
 
 
-PASSWORD_SCHEME = "pbkdf2_sha256"
-PASSWORD_ITERATIONS = 310_000
 TOKEN_ALGORITHM = "HS256"
 
 
 class AuthenticationError(ValueError):
-    """令牌或密码校验失败，不暴露具体失败原因。"""
+    """令牌校验失败，不暴露具体失败原因。"""
 
 
 def _b64encode(value: bytes) -> str:
@@ -39,49 +32,6 @@ def _b64decode(value: str) -> bytes:
         return base64.urlsafe_b64decode((value + padding).encode("ascii"))
     except (ValueError, UnicodeError) as exc:
         raise AuthenticationError("invalid authentication token") from exc
-
-
-def hash_password(password: str) -> str:
-    """对明文密码进行带随机盐的 PBKDF2 哈希，返回可持久化字符串。"""
-
-    salt = secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac(
-        "sha256",
-        password.encode("utf-8"),
-        salt,
-        PASSWORD_ITERATIONS,
-    )
-    return "$".join(
-        (
-            PASSWORD_SCHEME,
-            str(PASSWORD_ITERATIONS),
-            _b64encode(salt),
-            _b64encode(digest),
-        )
-    )
-
-
-def verify_password(password: str, encoded: str) -> bool:
-    """校验密码哈希，使用 compare_digest 避免简单的时序泄露。"""
-
-    try:
-        scheme, iterations_text, salt_text, digest_text = encoded.split("$", 3)
-        if scheme != PASSWORD_SCHEME:
-            return False
-        iterations = int(iterations_text)
-        if iterations <= 0:
-            return False
-        salt = _b64decode(salt_text)
-        expected = _b64decode(digest_text)
-        actual = hashlib.pbkdf2_hmac(
-            "sha256",
-            password.encode("utf-8"),
-            salt,
-            iterations,
-        )
-        return hmac.compare_digest(actual, expected)
-    except (AuthenticationError, TypeError, ValueError):
-        return False
 
 
 def create_access_token(

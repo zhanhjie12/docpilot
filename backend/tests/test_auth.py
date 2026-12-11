@@ -1,4 +1,4 @@
-"""用户注册、登录、令牌恢复和强制认证回归测试。"""
+"""验证登录入口已下线，以及已有 Bearer 客户端的资源归属。"""
 
 from pathlib import Path
 import shutil
@@ -14,7 +14,7 @@ from app.main import create_app
 
 
 @pytest.fixture
-def auth_client():
+def auth_client(legacy_identity):
     """为每个认证测试创建隔离的 SQLite 和对象存储目录。"""
 
     workspace = Path(__file__).resolve().parents[1]
@@ -33,122 +33,89 @@ def auth_client():
     application = create_app(settings)
     try:
         with TestClient(wrap_http_app(application)) as client:
-            yield client
+            def headers_for(email):
+                return legacy_identity(application.state.database, settings.jwt_secret, email)[1]
+
+            yield client, headers_for
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def test_register_login_and_current_user(auth_client):
-    """注册后可直接使用令牌，并能通过登录重新签发令牌。"""
-
-    registered = auth_client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "Admin@Example.com",
-            "password": "correct-horse-battery",
-            "display_name": "合同管理员",
-        },
-    )
-    assert registered.status_code == 201
-    body = registered.json()
-    assert body["user"]["email"] == "admin@example.com"
-    assert body["token_type"] == "bearer"
-    token = body["access_token"]
-
-    current = auth_client.get(
-        "/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}
-    )
-    assert current.status_code == 200
-    assert current.json()["display_name"] == "合同管理员"
-
-    logged_in = auth_client.post(
-        "/api/v1/auth/login",
-        json={"email": "admin@example.com", "password": "correct-horse-battery"},
-    )
-    assert logged_in.status_code == 200
-    assert logged_in.json()["user"]["user_id"] == body["user"]["user_id"]
+def test_retired_login_routes_are_unavailable(auth_client):
+    client, _ = auth_client
+    assert client.post("/api/v1/auth/register", json={}).status_code == 404
+    assert client.post("/api/v1/auth/login", json={}).status_code == 404
+    assert client.get("/api/v1/auth/me").status_code == 404
 
 
 def test_auth_errors_and_required_business_access(auth_client):
-    """重复注册、错误密码和未登录业务访问返回统一错误结构。"""
+    """要求凭证的部署仍拒绝无令牌和无效令牌。"""
 
-    payload = {"email": "user@example.com", "password": "correct-horse-battery"}
-    assert auth_client.post("/api/v1/auth/register", json=payload).status_code == 201
-    duplicate = auth_client.post("/api/v1/auth/register", json=payload)
-    assert duplicate.status_code == 409
-    assert duplicate.json()["error"]["code"] == "EMAIL_ALREADY_REGISTERED"
-
-    invalid = auth_client.post(
-        "/api/v1/auth/login",
-        json={"email": payload["email"], "password": "wrong-password"},
-    )
+    client, headers_for = auth_client
+    invalid = client.get("/api/v1/documents", headers={"Authorization": "Bearer invalid"})
     assert invalid.status_code == 401
-    assert invalid.json()["error"]["code"] == "INVALID_CREDENTIALS"
+    assert invalid.json()["error"]["code"] == "INVALID_TOKEN"
 
-    protected = auth_client.get("/api/v1/documents")
+    protected = client.get("/api/v1/documents")
     assert protected.status_code == 401
     assert protected.json()["error"]["code"] == "AUTHENTICATION_REQUIRED"
+    assert client.get("/api/v1/documents", headers=headers_for("existing@example.invalid")).status_code == 200
 
 
 def test_documents_are_scoped_to_authenticated_user(auth_client):
     """用户 A 创建的文档不会出现在用户 B 的列表或详情接口中。"""
 
-    first = auth_client.post(
-        "/api/v1/auth/register",
-        json={"email": "owner-a@example.com", "password": "correct-horse-battery"},
-    ).json()
-    upload = auth_client.post(
+    client, headers_for = auth_client
+    original_pdf = (Path(__file__).parent / "fixtures" / "contract_simple.pdf").read_bytes()
+    owner_headers = headers_for("owner-a@example.invalid")
+    upload = client.post(
         "/api/v1/documents",
-        headers={"Authorization": f"Bearer {first['access_token']}"},
-        files={
-            "file": (
-                "contract.pdf",
-                (Path(__file__).parent / "fixtures" / "contract_simple.pdf").read_bytes(),
-                "application/pdf",
-            )
-        },
+        headers=owner_headers,
+        files={"file": ("contract.pdf", original_pdf, "application/pdf")},
     )
     assert upload.status_code == 202
     document_id = upload.json()["document_id"]
     task_id = upload.json()["task_id"]
     for _ in range(100):
-        task = auth_client.get(
-            f"/api/v1/tasks/{task_id}",
-            headers={"Authorization": f"Bearer {first['access_token']}"},
-        ).json()
+        task = client.get(f"/api/v1/tasks/{task_id}", headers=owner_headers).json()
         if task["status"] in {"succeeded", "failed"}:
             break
         time.sleep(0.01)
     assert task["status"] == "succeeded"
 
-    second = auth_client.post(
-        "/api/v1/auth/register",
-        json={"email": "owner-b@example.com", "password": "correct-horse-battery"},
-    ).json()
-    second_headers = {"Authorization": f"Bearer {second['access_token']}"}
-    assert auth_client.get("/api/v1/documents", headers=second_headers).json()["items"] == []
-    hidden = auth_client.get(f"/api/v1/documents/{document_id}", headers=second_headers)
+    second_headers = headers_for("owner-b@example.invalid")
+    assert client.get("/api/v1/documents", headers=second_headers).json()["items"] == []
+    hidden = client.get(f"/api/v1/documents/{document_id}", headers=second_headers)
     assert hidden.status_code == 404
+
+    # 预览权限要保护原件本身，不能只在文档列表隐藏链接。
+    version_id = upload.json()["version_id"]
+    preview_url = f"/api/v1/documents/{document_id}/versions/{version_id}/pdf"
+    preview = client.get(preview_url, headers=owner_headers)
+    assert preview.status_code == 200
+    assert preview.headers["content-type"] == "application/pdf"
+    assert "no-store" in preview.headers["cache-control"]
+    assert preview.content == original_pdf
+    assert client.get(preview_url).status_code == 401
+    assert client.get(preview_url, headers=second_headers).status_code == 404
+    assert client.get(preview_url.replace(version_id, "ver_missing"), headers=owner_headers).status_code == 404
 
 
 def test_upload_idempotency_key_is_scoped_to_user(auth_client):
     """同一个客户端幂等键可重放，但不能跨用户复用上传结果。"""
 
+    client, headers_for = auth_client
     fixture = (Path(__file__).parent / "fixtures" / "contract_simple.pdf").read_bytes()
-    first = auth_client.post(
-        "/api/v1/auth/register",
-        json={"email": "idempotency-a@example.com", "password": "correct-horse-battery"},
-    ).json()
     first_headers = {
-        "Authorization": f"Bearer {first['access_token']}",
+        **headers_for("idempotency-a@example.invalid"),
         "Idempotency-Key": "shared-upload-key",
     }
-    first_upload = auth_client.post(
+    first_upload = client.post(
         "/api/v1/documents",
         headers=first_headers,
         files={"file": ("contract.pdf", fixture, "application/pdf")},
     )
-    replay = auth_client.post(
+    replay = client.post(
         "/api/v1/documents",
         headers=first_headers,
         files={"file": ("contract.pdf", fixture, "application/pdf")},
@@ -157,14 +124,10 @@ def test_upload_idempotency_key_is_scoped_to_user(auth_client):
     assert replay.status_code == 202
     assert replay.json() == first_upload.json()
 
-    second = auth_client.post(
-        "/api/v1/auth/register",
-        json={"email": "idempotency-b@example.com", "password": "correct-horse-battery"},
-    ).json()
-    second_upload = auth_client.post(
+    second_upload = client.post(
         "/api/v1/documents",
         headers={
-            "Authorization": f"Bearer {second['access_token']}",
+            **headers_for("idempotency-b@example.invalid"),
             "Idempotency-Key": "shared-upload-key",
         },
         files={"file": ("contract.pdf", fixture, "application/pdf")},

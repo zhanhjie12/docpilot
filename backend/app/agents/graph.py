@@ -6,8 +6,10 @@ from collections.abc import Callable
 from typing import Any
 
 from app.infrastructure.database import json_loads
+from app.infrastructure.providers import Reranker
 from app.screening.filter_engine import screen_metadata
 from app.screening.models import ScreeningConditions
+from app.services.extraction_service import resolve_extracted_facts
 
 from .comparison_agent import compare_node
 from .extraction_agent import extract_node
@@ -49,8 +51,9 @@ def _screen_node(state: TaskState, db: Any) -> NodeResult:
         return NodeResult(node="screen", status="failed", error="初筛最多支持 20 份文档")
     placeholders = ",".join("?" for _ in selected_ids)
     rows = db.all(
-        f"SELECT document_id,extracted_facts FROM documents WHERE document_id IN ({placeholders}) "
-        "AND owner_id IS ?",
+        "SELECT d.document_id,v.extracted_facts,v.extracted_text FROM documents d "
+        "LEFT JOIN document_versions v ON v.document_id=d.document_id AND v.version_id=d.latest_version_id "
+        f"AND v.status='indexed' WHERE d.document_id IN ({placeholders}) AND d.owner_id IS ?",
         (*selected_ids, state.user_id),
     )
     by_id = {row["document_id"]: row for row in rows}
@@ -63,8 +66,11 @@ def _screen_node(state: TaskState, db: Any) -> NodeResult:
     if not conditions.model_dump(exclude_none=True):
         return NodeResult(node="screen", status="waiting_human", error="请提供可校验的结构化筛选条件")
     documents = [
-        {"document_id": document_id, **(json_loads(by_id[document_id]["extracted_facts"], {}) or {})}
-        for document_id in selected_ids
+        {
+            "document_id": row["document_id"],
+            **resolve_extracted_facts(json_loads(row["extracted_facts"], {}), row["extracted_text"]),
+        }
+        for row in rows
     ]
     matches = screen_metadata(documents, conditions)
     matched_ids = {item.document_id for item in matches if item.matched}
@@ -270,13 +276,18 @@ def build_default_graph(
     *,
     top_k: int = 5,
     llm_provider: Any = None,
+    reranker: Reranker | None = None,
+    rerank_candidates: int = 20,
 ) -> AgentGraph:
     """装配固定节点，数据库依赖仅进入需要查询或核验证据的节点。"""
 
     return AgentGraph(
         {
             "screen": lambda state: _screen_node(state, db),
-            "retrieve": lambda state: retrieve_node(state, db, embedding_provider, top_k=top_k),
+            "retrieve": lambda state: retrieve_node(
+                state, db, embedding_provider, top_k=top_k,
+                reranker=reranker, rerank_candidates=rerank_candidates,
+            ),
             "extract": extract_node,
             "risk": lambda state: risk_node(state, llm_provider),
             "verify": lambda state: verify_node(state, db),

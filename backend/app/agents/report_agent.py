@@ -2,19 +2,10 @@
 
 from __future__ import annotations
 
-from .state import EvidenceRef, NodeResult, TaskState
+from app.services.evidence_answer import answer_from_evidence
 
-
-def _qa_answer(evidence: list[EvidenceRef]) -> str:
-    """用最多两段已验证原文作摘录式回答，避免无依据的自由推断。"""
-
-    excerpts = []
-    for item in evidence[:2]:
-        quote = item.quote.strip()
-        if len(quote) > 180:
-            quote = quote[:180] + "…"
-        excerpts.append(f"{quote} [{item.citation_id}]")
-    return "\n".join(excerpts)
+from .extraction_agent import field_value_from_quote
+from .state import NodeResult, TaskState
 
 
 def report_node(state: TaskState) -> NodeResult:
@@ -51,22 +42,50 @@ def report_node(state: TaskState) -> NodeResult:
         "risks": risks,
         "citations": [item.model_dump(mode="json") for item in evidence],
     }
-    # Model notes remain drafts even when their cited source has been verified.
+    retrieval = state.node_results.get("retrieve")
+    if retrieval and state.task_type in {"review", "screen_and_review"}:
+        report["retrieval_coverage"] = retrieval.output.get("retrieval_traces", [])
+    if state.previous_task_id:
+        report["supplement"] = {
+            "previous_task_id": state.previous_task_id,
+            "note": state.supplement_note,
+            "citation_ids": [
+                item.citation_id for item in state.supplemental_evidence
+                if item.citation_id in verified_citation_ids
+            ],
+        }
+    # 恢复旧任务时也只保留能回放的摘录，风险说明始终取已核验的规则。
     assistance = state.node_results.get("risk")
     if assistance is not None:
         suggestions = assistance.output.get("model_assistance")
         if isinstance(suggestions, dict):
+            field_sources = {
+                (field["name"], citation["citation_id"]): citation["quote"]
+                for field in fields if field["status"] == "found"
+                for citation in field["citations"]
+            }
+            risk_sources = {
+                (risk["finding_id"], citation["citation_id"]): (citation["quote"], risk["explanation"])
+                for risk in risks for citation in risk["citations"]
+            }
             report["model_assistance"] = {
                 "status": suggestions.get("status", "disabled"),
                 "fields": [item for item in suggestions.get("fields", [])
-                           if item.get("citation_id") in verified_citation_ids],
-                "risk_explanations": [item for item in suggestions.get("risk_explanations", [])
-                                      if item.get("citation_id") in verified_citation_ids
-                                      and item.get("finding_id") in approved_risk_ids],
+                           if (quote := field_sources.get((item["name"], item["citation_id"])))
+                           and item["value"] and item["value"] in quote
+                           and field_value_from_quote(item["value"], item["name"]) is not None],
+                "risk_explanations": [
+                    {**item, "explanation": source[1]}
+                    for item in suggestions.get("risk_explanations", [])
+                    if (source := risk_sources.get((item["finding_id"], item["citation_id"])))
+                    and item["quote_span"] and item["quote_span"] in source[0]
+                ],
             }
     if state.task_type == "qa":
-        report["answer"] = _qa_answer(evidence)
-        report["answer_type"] = "quoted_evidence"
+        answer = answer_from_evidence(state.request, report["citations"])
+        # 任务运行状态和问题能否回答是两个独立字段。
+        report["answer_status"] = answer.pop("status")
+        report.update(answer)
     if state.task_type == "compare":
         compare = state.node_results.get("compare")
         report["changes"] = list(compare.output.get("changes", [])) if compare else []

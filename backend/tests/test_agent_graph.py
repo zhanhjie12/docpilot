@@ -81,6 +81,7 @@ def _version(db: SQLiteDatabase, version_id: str, document_id: str, number: int,
             now,
         ),
     )
+    db.run("UPDATE documents SET latest_version_id=? WHERE document_id=?", (version_id, document_id))
 
 
 def test_terminal_snapshots_do_not_restart_or_become_success() -> None:
@@ -209,8 +210,8 @@ def test_screen_requires_conditions_and_shrinks_version_scope(agent_db) -> None:
     db = agent_db
     _document(db, "doc_1", "user_1", amount=200)
     _document(db, "doc_2", "user_1", amount=10)
-    _version(db, "ver_1", "doc_1", 1, "金额200万元")
-    _version(db, "ver_2", "doc_2", 1, "金额10万元")
+    _version(db, "ver_1", "doc_1", 1, "合同金额200元。")
+    _version(db, "ver_2", "doc_2", 1, "合同金额10元。")
     no_conditions = _state("screen_and_review", user_id="user_1")
     assert _screen_node(no_conditions, db).status == "waiting_human"
 

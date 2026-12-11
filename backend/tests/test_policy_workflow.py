@@ -13,7 +13,6 @@ from app.api.routes.policies import ask_policy, set_policy_metadata
 from app.core.exceptions import AppError
 from app.domain.schemas import PolicyAskRequest, PolicyMetadataRequest
 from app.infrastructure.database import SQLiteDatabase, utc_now
-from app.infrastructure.llm.client import MockLLMProvider
 
 
 @pytest.fixture
@@ -35,6 +34,7 @@ def policy_db():
             "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (version_id, doc_id, 1, "policy.pdf", "application/pdf", len(text), sha256(text.encode()).hexdigest(), doc_id, "indexed", now, now),
         )
+        db.run("UPDATE document_versions SET extracted_text=? WHERE version_id=?", (text, version_id))
         db.run(
             "INSERT INTO chunks(chunk_id,document_id,version_id,page,text,char_start,char_end,content_sha256,section_path,token_estimate,created_at) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -58,13 +58,13 @@ def _metadata(db: SQLiteDatabase, index: int, start: str, end: str | None):
     )
 
 
-def _ask(db: SQLiteDatabase, as_of: str, owner: str = "user_1"):
+def _ask(db: SQLiteDatabase, as_of: str, owner: str = "user_1", *, question: str = "采购审批金额超过多少需审批？"):
     return asyncio.run(ask_policy(
         PolicyAskRequest(
             document_ids=["doc_policy_1", "doc_policy_2"], org_scope="总部",
-            as_of_date=as_of, question="采购审批金额超过多少需审批？",
+            as_of_date=as_of, question=question,
         ),
-        db=db, embedding_provider=None, llm_provider=MockLLMProvider(),
+        db=db, embedding_provider=None,
         current_user={"user_id": owner},
     ))
 
@@ -78,6 +78,11 @@ def test_ask_selects_effective_version_and_replays_citation(policy_db: SQLiteDat
     assert {item["version_id"] for item in old["citations"]} == {"ver_policy_1"}
     assert {item["version_id"] for item in new["citations"]} == {"ver_policy_2"}
     assert "100万元" in old["answer"] and "50万元" in new["answer"]
+    unrelated_decision = _ask(policy_db, "2026-07-01", question="采购审批多久完成？")
+    assert unrelated_decision["status"] == "insufficient_evidence"
+    assert unrelated_decision["evidence_status"] == "related_insufficient"
+    assert unrelated_decision["answer"] is None
+    assert unrelated_decision["reason"].startswith("无依据")
 
 
 def test_overlap_and_foreign_owner_are_rejected(policy_db: SQLiteDatabase):

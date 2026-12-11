@@ -59,3 +59,19 @@ $Python = "$ProjectRoot\backend\.venv\Scripts\python.exe"
 真实中文业务集采用 [`datasets/zh_business_schema_v1.md`](datasets/zh_business_schema_v1.md)
 记录来源、授权/使用限制、脱敏、双人标注、项目切分与原文坐标。标注完成后用
 `scripts/evaluate_zh_business.py` 校验并评测；在此之前不报告真实中文合同准确率。
+
+## 真实中文采购合同端到端试评
+
+[本轮评测报告](reports/zh_procurement_e2e_v1.md) 使用来源清单中的 9 份合同候选和 1 份单列的参考文本。标注文件在本机 `processed/zh_procurement_e2e_v1/annotations.json`，记录试标人、复核状态、项目组、PDF 哈希、预期答案和原页锚点。原件和试标文件保留在本地忽略目录。试评仍待独立人工复核及使用范围确认。
+
+每个样本在独立的匿名 FastAPI 实例中依次完成上传、解析与索引、问答、Agent 审阅及 JSON、Markdown、CSV 导出。脚本创建独立的 SQLite 和上传目录，运行后删除副本。两个配置都使用本机 OCR、固定规则和 Mock LLM。
+
+```powershell
+$labels = ".\evals\processed\zh_procurement_e2e_v1\annotations.json"
+foreach ($mode in @("lexical", "cuda")) {
+  .\backend\.venv\Scripts\python.exe .\evals\scripts\evaluate_zh_contract_e2e.py --labels $labels --device $mode --ocr-dir .\backend\data\ocr --output (".\evals\reports\zh_procurement_e2e_v1_" + $mode + ".json")
+  if ($LASTEXITCODE -ne 0) { break }
+}
+```
+
+`cuda` 使用本地缓存的 `BAAI/bge-small-zh-v1.5` 与词法融合，可改为 `cpu` 在 CPU 上运行相同模型。两份 JSON 的 `labels_sha256` 应一致。结果只记录样本代号、状态、计数与耗时。单纯无法发布自动报告的样本记录为人工阻塞。

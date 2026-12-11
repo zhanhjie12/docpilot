@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.services.extraction_service import extract_facts
+from app.services.extraction_service import contract_amounts, extract_facts
 
 from .state import EvidenceRef, ExtractedField, NodeResult, TaskState
 
@@ -30,13 +30,15 @@ _CLAUSE_PATTERNS = {
     "liability_cap": re.compile(r"责任上限|赔偿上限|赔偿责任|无限责任|liability cap|limitation of liability|uncapped liability", re.I),
     "renewal": re.compile(r"续约|续期|自动延长|\brenewal\b|\brenew\b", re.I),
     "confidentiality": re.compile(r"保密|机密|\bconfidentiality\b|non-disclosure", re.I),
-    "dispute_resolution": re.compile(r"争议解决|仲裁|管辖法院|诉讼|dispute resolution|\barbitration\b|\bjurisdiction\b", re.I),
+    "dispute_resolution": re.compile(r"争议解决|仲裁|管辖法院|诉讼|(?:争议|纠纷).{0,32}法院|dispute resolution|\barbitration\b|\bjurisdiction\b", re.I),
 }
 
 
 def field_value_from_quote(quote: str, name: str) -> Any:
     """以单个引用为边界提取字段，避免从其他片段借值。"""
 
+    if name not in FIELD_NAMES:
+        return None
     pattern = _CLAUSE_PATTERNS.get(name)
     if pattern is None:
         return extract_facts(quote).get(name)
@@ -52,9 +54,9 @@ def _candidates(evidence: list[EvidenceRef], name: str) -> list[tuple[Any, Evide
 
     found: list[tuple[Any, EvidenceRef]] = []
     for citation in evidence:
-        value = field_value_from_quote(citation.quote, name)
-        if value is not None:
-            found.append((value, citation))
+        # 同一分块里的两个总价也交给冲突检查，不能只取第一处。
+        candidates = contract_amounts(citation.quote) if name == "amount" else [field_value_from_quote(citation.quote, name)]
+        found.extend((value, citation) for value in candidates if value is not None)
     return found
 
 
@@ -76,13 +78,13 @@ def _field_for_scope(
             confidence=0.0,
             reason="当前检索片段未找到明确字段，不能断言整份合同缺失",
         )
-    values = {str(value) for value, _ in candidates}
+    values = list(dict.fromkeys(value for value, _ in candidates))
     citations = list(dict.fromkeys(citation.citation_id for _, citation in candidates))
     sources = [
         next(citation for _, citation in candidates if citation.citation_id == citation_id)
         for citation_id in citations
     ]
-    if len(values) > 1:
+    if len(values) > 1 and name not in _CLAUSE_PATTERNS:
         return ExtractedField(
             name=name,
             document_id=document_id,
@@ -96,7 +98,8 @@ def _field_for_scope(
         name=name,
         document_id=document_id,
         version_id=version_id,
-        value=candidates[0][0],
+        # 原文条款可以互补。保留各段逐字摘录让核验节点逐条核对。
+        value=values[0] if len(values) == 1 else values,
         status="found",
         confidence=0.9,
         citations=sources,
@@ -140,6 +143,11 @@ def extract_node(state: TaskState) -> NodeResult:
             "field_count": len(fields),
             "found_count": found_count,
             "conflicting_fields": conflicting,
+            "issues": [
+                {"code": "evidence_conflict", "field": item["name"],
+                 "document_id": item["document_id"], "version_id": item["version_id"]}
+                for item in conflicting
+            ] or ([{"code": "not_retrieved"}] if not found_count else []),
         },
         error="字段存在冲突或没有抽取到明确值" if conflicting or not found_count else None,
     )

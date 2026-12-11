@@ -25,6 +25,8 @@ $env:VITE_API_BASE = "http://localhost:9000/api/v1"
 npm run dev
 ```
 
+The local workbench opens directly and uses the backend's anonymous mode (`AUTH_REQUIRED=false`).
+
 The page supports typed document upload, task polling, rule based contract
 review, cited document questions, effective policy questions, and tender/bid
 evidence alignment. It restores the active review after a page refresh by

@@ -8,7 +8,7 @@ from fastapi import Depends, Header, Request
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.security import AuthenticationError, decode_access_token
-from app.infrastructure.providers import EmbeddingProvider, LLMProvider
+from app.infrastructure.providers import EmbeddingProvider, LLMProvider, Reranker
 from app.infrastructure.storage import ObjectStorage
 from app.infrastructure.database import SQLiteDatabase
 from app.infrastructure.tasks import TaskManager
@@ -80,6 +80,20 @@ def get_embedding_provider(request: Request) -> EmbeddingProvider | None:
             retryable=True,
         )
     return getattr(request.app.state, "embedding_provider", None)
+
+
+def get_reranker(request: Request) -> Reranker | None:
+    """返回可选的本地重排模型，未启用时保持初始检索顺序。"""
+    return getattr(request.app.state, "reranker", None)
+
+
+def get_rerank_candidates(request: Request) -> int:
+    """返回需要交给模型评分的候选数量上限。"""
+    return request.app.state.settings.rerank_candidates
+
+
+RerankerDependency = Annotated[Reranker | None, Depends(get_reranker)]
+RerankCandidates = Annotated[int, Depends(get_rerank_candidates)]
 
 
 def get_llm_provider(request: Request) -> LLMProvider:
@@ -167,31 +181,16 @@ def get_request_user(request: Request) -> dict[str, object] | None:
     return getattr(request.state, "current_user", None)
 
 
-def get_current_user(
-    user: dict[str, object] | None = Depends(get_optional_current_user),
-) -> dict[str, object]:
-    """要求当前请求已经认证，供 /auth/me 和受保护业务路由使用。"""
-
-    if user is None:
-        raise AppError(
-            code="AUTHENTICATION_REQUIRED",
-            message="请先登录",
-            status_code=401,
-            retryable=False,
-        )
-    return user
-
-
 def require_authenticated(
     request: Request,
     user: dict[str, object] | None = Depends(get_optional_current_user),
 ) -> dict[str, object] | None:
-    """按 AUTH_REQUIRED 配置决定是否强制业务接口登录。"""
+    """按 AUTH_REQUIRED 配置保留已有客户端的令牌校验。"""
 
     if request.app.state.settings.auth_required and user is None:
         raise AppError(
             code="AUTHENTICATION_REQUIRED",
-            message="请先登录",
+            message="服务已启用 Bearer 凭证，无法匿名访问",
             status_code=401,
             retryable=False,
         )

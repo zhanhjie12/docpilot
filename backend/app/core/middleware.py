@@ -97,11 +97,11 @@ def wrap_http_app(application: FastAPI) -> ASGIApp:
         application,
         allow_origins=settings.cors_origin_list,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
         allow_headers=[
             "Authorization", "Content-Type", "X-Request-ID",
             "Idempotency-Key", "Last-Event-ID",
         ],
-        expose_headers=["X-Request-ID"],
+        expose_headers=["X-Request-ID", "Content-Disposition", "X-DocPilot-Annotations"],
     )
     return RequestIDMiddleware(cors_app)

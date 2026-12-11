@@ -16,9 +16,18 @@ def render_report(review: dict, findings: list[dict], output_format: str, agent_
     if output_format == "markdown":
         lines = [f"# 文档审阅报告\n\n- 审阅 ID：{review['review_id']}\n- 状态：{review['status']}\n"]
         if agent_report:
+            supplement = agent_report.get("supplement")
+            if supplement:
+                lines.extend([
+                    "## 人工补证\n", f"- 上一轮任务：{supplement['previous_task_id']}",
+                    f"- 补证说明：{supplement['note']}", "",
+                ])
             lines.append("## 已核验字段\n")
             for field in agent_report.get("fields", []):
-                lines.append(f"- {field['name']}：{field.get('value')}（{field['status']}）")
+                value = field.get("value") if field["status"] == "found" else "无依据"
+                if isinstance(value, list):
+                    value = " / ".join(value)
+                lines.append(f"- {field['name']}：{value}（{field['status']}）")
         lines.append("## 风险发现\n")
         for item in findings:
             lines.append(f"- **{item['severity']}** {item['title']}（{item['review_status']}）：{item['explanation']} 建议：{item['recommendation']}")

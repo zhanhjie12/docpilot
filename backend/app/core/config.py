@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,11 +21,12 @@ class Settings(BaseSettings):
     upload_dir: Path = Path("./data/uploads")
     task_backend: str = "inline"
     llm_provider: str = "mock"
-    llm_api_key: str = ""
+    llm_api_key: str = Field(default="", repr=False)
     # LLM_PROVIDER=mock keeps the local MVP independent of a model service.
     # For a third-party OpenAI-compatible relay, set all three LLM_* values.
     llm_base_url: str = ""
     llm_model: str = ""
+    llm_wire_api: str = "chat_completions"
     llm_timeout_seconds: float = 60.0
     embedding_provider: str = "disabled"
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
@@ -35,11 +36,14 @@ class Settings(BaseSettings):
     embedding_batch_size: int = 16
     embedding_timeout_seconds: float = 60.0
     embedding_min_score: float = 0.25
+    ocr_tessdata_dir: Path | None = None
+    ocr_languages: str = "chi_sim+eng"
     rerank_model: str = ""
+    rerank_device: str = "cpu"
+    rerank_candidates: int = Field(default=20, ge=2, le=100)
     jwt_secret: str = "change-me-in-development"
-    # 开发环境默认不强制业务接口登录；部署环境可通过 AUTH_REQUIRED=true 开启。
+    # 本地工作台默认匿名，旧客户端仍可按部署配置使用 Bearer 凭证。
     auth_required: bool = False
-    access_token_expire_minutes: int = 60
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     max_upload_bytes: int = 25 * 1024 * 1024
     task_workers: int = 2
@@ -49,6 +53,7 @@ class Settings(BaseSettings):
         env_file=(PROJECT_ROOT / ".env", BACKEND_ROOT / ".env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
+        hide_input_in_errors=True,
         extra="ignore",
     )
 
@@ -70,11 +75,12 @@ class Settings(BaseSettings):
         self.llm_api_key = self.llm_api_key.strip()
         self.llm_base_url = self.llm_base_url.strip().rstrip("/")
         self.llm_model = self.llm_model.strip()
+        self.llm_wire_api = self.llm_wire_api.strip().lower()
+        if self.llm_wire_api not in {"chat_completions", "responses"}:
+            raise ValueError("LLM_WIRE_API must be chat_completions or responses")
 
         if self.llm_timeout_seconds <= 0:
             raise ValueError("LLM_TIMEOUT_SECONDS must be greater than 0")
-        if self.access_token_expire_minutes <= 0:
-            raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be greater than 0")
         if self.auth_required and len(self.jwt_secret) < 32:
             raise ValueError("JWT_SECRET must contain at least 32 characters when AUTH_REQUIRED=true")
 

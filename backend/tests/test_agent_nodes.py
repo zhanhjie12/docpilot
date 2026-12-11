@@ -105,8 +105,21 @@ def test_batch_review_keeps_values_and_citations_in_each_document(db: SQLiteData
     first_id = state.risks[0].finding_id
     risk_node(state)
     assert state.risks[0].finding_id == first_id
+    # 模拟旧检查点保存的模型草稿。只允许规则原有说明进入新报告。
+    citation_id = "cite_chunk_doc_a_0"
+    state.node_results["risk"].output["model_assistance"] = {
+        "status": "suggested",
+        "fields": [{"name": "amount", "citation_id": citation_id, "value": "高风险。"}],
+        "risk_explanations": [
+            {"finding_id": first_id, "citation_id": citation_id,
+             "quote_span": "高风险。", "explanation": "无依据的旧草稿"},
+        ],
+    }
     assert report_node(state).status == "succeeded"
     assert len(state.report["fields"]) == 20
+    assert state.report["model_assistance"]["fields"] == []
+    risk_source, = state.report["model_assistance"]["risk_explanations"]
+    assert risk_source["explanation"] == state.risks[0].explanation
 
 
 def test_clause_fields_require_actual_clause_evidence(db: SQLiteDatabase):
@@ -161,6 +174,20 @@ def test_verification_rejects_forged_chunk_location(db: SQLiteDatabase, tamper: 
     assert result.output["invalid_fields"] or result.output["invalid_risks"]
 
 
+def test_amount_verification_checks_conflicts_outside_the_retrieved_chunk(db: SQLiteDatabase):
+    """命中片段可回放，但全文另有不同合同总价时不能发布其数值。"""
+    _seed_document(db, "doc_conflict", ["合同金额：100万元。", "合同总价：120万元。"])
+    state = Supervisor().create_state(
+        task_id="task_conflict", task_type="review", request="合同金额",
+        document_ids=["doc_conflict"], user_id="user_1",
+    )
+    assert retrieve_node(state, db, top_k=1).status == "succeeded"
+    assert extract_node(state).status == "succeeded"
+    result = verify_node(state, db)
+    assert result.status == "waiting_human"
+    assert "amount" in result.output["invalid_fields"]
+
+
 def test_qa_returns_only_verified_quoted_evidence(db: SQLiteDatabase):
     """问答输出是有限摘录，答案及引用都来自已验证的单份合同。"""
 
@@ -175,6 +202,23 @@ def test_qa_returns_only_verified_quoted_evidence(db: SQLiteDatabase):
     assert "付款期限：60 日。" in state.report["answer"]
     assert state.report["answer_type"] == "quoted_evidence"
     assert {item["document_id"] for item in state.report["citations"]} == {"doc_a"}
+
+
+def test_retrieval_follows_a_clause_number_even_without_keyword_match(db: SQLiteDatabase):
+    _seed_document(db, "doc_reference", [
+        "付款条款详见第九条。", "第一条 交接", "第二条 联系方式",
+        "第九条\n相关手续应于十日内办妥。",
+    ])
+    state = Supervisor().create_state(
+        task_id="task_reference", task_type="review", document_ids=["doc_reference"], user_id="user_1",
+    )
+    result = retrieve_node(state, db)
+    assert result.status == "succeeded"
+    assert any(citation.quote.startswith("第九条") for citation in state.evidence)
+    db.run("DELETE FROM chunks WHERE chunk_id=?", ("chunk_doc_reference_3",))
+    result = retrieve_node(state, db)
+    assert result.status == "waiting_human"
+    assert result.output["issues"][0]["references"] == ["第九条"]
 
 
 def test_document_and_explicit_version_scopes_form_a_union(db: SQLiteDatabase):

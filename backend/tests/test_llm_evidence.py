@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
+import pytest
 
 from app.core.config import Settings
 from app.infrastructure.llm.client import LLMProviderError, OpenAICompatibleLLMProvider
-from app.services.evidence_answer import select_answer_spans
 
 
-def _settings() -> Settings:
+def _settings(wire_api: str = "chat_completions") -> Settings:
     return Settings(
+        _env_file=None, llm_wire_api=wire_api,
         llm_provider="openai_compatible", llm_api_key="test-only",
         llm_base_url="https://relay.example/v1", llm_model="test-model",
     )
@@ -28,16 +31,41 @@ def test_relay_adapter_reads_json_content_without_logging_secret():
     client.close()
 
 
-def test_answer_rejects_fabricated_span_and_bad_upstream_status():
-    citations = [{"citation_id": "cite_1", "quote": "收到发票后30日内付款。"}]
+def test_responses_adapter_extracts_assistant_output_without_request_storage():
+    """验证 Responses 路径和消息结构，推理项不进入证据解析。"""
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/responses"
+        assert request.headers["authorization"] == "Bearer test-only"
+        body = json.loads(request.content)
+        assert body["store"] is False and body["stream"] is False
+        assert body["input"] == "问题" and "spans" in body["instructions"]
+        return httpx.Response(200, json={"status": "completed", "output": [
+            {"type": "reasoning", "summary": []},
+            {"type": "message", "role": "assistant", "content": [
+                {"type": "output_text", "text": '{"spans":[]}'},
+            ]},
+        ]})
 
-    class StaticProvider:
-        provider_name = "openai_compatible"
+    with httpx.Client(transport=httpx.MockTransport(handle), base_url="https://relay.example/v1/") as client:
+        provider = OpenAICompatibleLLMProvider(_settings("responses"), client=client)
+        assert provider.generate("问题", response_schema={"properties": {"spans": {}}}) == '{"spans":[]}'
 
-        def generate(self, _prompt: str, *, response_schema: dict) -> str:
-            return '{"spans":[{"citation_id":"cite_1","quote_span":"90日内付款"}]}'
 
-    assert select_answer_spans("何时付款", citations, StaticProvider()) == []
+def test_responses_adapter_rejects_incomplete_text_even_when_it_looks_valid():
+    """上游返回 incomplete 时，不能将已有文本当成完成的模型建议。"""
+    payload = {"status": "incomplete", "output": [
+        {"type": "message", "role": "assistant", "content": [
+            {"type": "output_text", "text": '{"spans":[]}'},
+        ]},
+    ]}
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+    with httpx.Client(transport=transport, base_url="https://relay.example/v1/") as client:
+        provider = OpenAICompatibleLLMProvider(_settings("responses"), client=client)
+        with pytest.raises(LLMProviderError, match="LLM_INVALID_RESPONSE"):
+            provider.generate("问题", response_schema={})
+
+
+def test_relay_adapter_sanitizes_bad_upstream_status():
 
     client = httpx.Client(
         transport=httpx.MockTransport(lambda _request: httpx.Response(401, text="secret-upstream")),

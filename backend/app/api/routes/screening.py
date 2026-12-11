@@ -6,10 +6,13 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, status
 
-from app.api.deps import IdempotencyKey, get_database, get_embedding_provider, get_request_user, get_task_manager
+from app.api.deps import (
+    IdempotencyKey, RerankCandidates, RerankerDependency, get_database,
+    get_embedding_provider, get_llm_provider, get_request_user, get_task_manager,
+)
 from app.core.exceptions import AppError
 from app.infrastructure.database import SQLiteDatabase, json_dumps, json_loads, utc_now
-from app.infrastructure.providers import EmbeddingProvider
+from app.infrastructure.providers import EmbeddingProvider, LLMProvider
 from app.infrastructure.tasks import TaskManager
 from app.screening.models import ScreeningRequest
 from app.services.screening_service import screen_runner
@@ -18,7 +21,17 @@ router = APIRouter()
 
 
 @router.post("/screen", status_code=status.HTTP_202_ACCEPTED, summary="创建文档筛选任务")
-async def screen_documents(payload: ScreeningRequest, idempotency_key: IdempotencyKey = None, db: SQLiteDatabase = Depends(get_database), tasks: TaskManager = Depends(get_task_manager), embedding_provider: EmbeddingProvider | None = Depends(get_embedding_provider), current_user: dict[str, object] | None = Depends(get_request_user)):
+async def screen_documents(
+    payload: ScreeningRequest,
+    idempotency_key: IdempotencyKey = None,
+    db: SQLiteDatabase = Depends(get_database),
+    tasks: TaskManager = Depends(get_task_manager),
+    embedding_provider: EmbeddingProvider | None = Depends(get_embedding_provider),
+    current_user: dict[str, object] | None = Depends(get_request_user),
+    reranker: RerankerDependency = None,
+    rerank_candidates: RerankCandidates = 20,
+    llm_provider: LLMProvider = Depends(get_llm_provider),
+):
     owner_id = str(current_user["user_id"]) if current_user else None
     # 自然语言解析器尚未接入；不能把没有结构化条件的请求当成全部命中。
     if payload.conditions is None or not any(
@@ -65,5 +78,10 @@ async def screen_documents(payload: ScreeningRequest, idempotency_key: Idempoten
             "INSERT INTO idempotency_keys(key,owner_id,operation,response,created_at) VALUES(?,?,?,?,?)",
             (key, owner_id, "screen", json_dumps(response), utc_now()),
         )
-    tasks.start(task_id, task_payload, screen_runner(db, task_payload, embedding_provider))
+    runner = screen_runner(
+        db, task_payload, embedding_provider,
+        llm_provider=llm_provider,
+        reranker=reranker, rerank_candidates=rerank_candidates,
+    )
+    tasks.start(task_id, task_payload, runner)
     return response

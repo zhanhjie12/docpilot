@@ -7,7 +7,7 @@ import re
 from fastapi import APIRouter, Depends
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import get_database, get_embedding_provider, get_request_user
+from app.api.deps import RerankCandidates, RerankerDependency, get_database, get_embedding_provider, get_request_user
 from app.core.exceptions import AppError
 from app.domain.schemas import TenderCheckRequest
 from app.infrastructure.database import SQLiteDatabase
@@ -66,6 +66,8 @@ async def check_tender(
     db: SQLiteDatabase = Depends(get_database),
     embedding_provider: EmbeddingProvider | None = Depends(get_embedding_provider),
     current_user: dict[str, object] | None = Depends(get_request_user),
+    reranker: RerankerDependency = None,
+    rerank_candidates: RerankCandidates = 20,
 ):
     """Return source evidence pairs and leave semantic compliance to a reviewer."""
 
@@ -93,10 +95,12 @@ async def check_tender(
         tender_hits = await run_in_threadpool(
             search_chunks, db, query, version_ids=[payload.tender_version_id],
             top_k=payload.top_k, embedding_provider=embedding_provider,
+            reranker=reranker, rerank_candidates=rerank_candidates,
         )
         bid_hits = await run_in_threadpool(
             search_chunks, db, query, version_ids=[payload.bid_version_id],
             top_k=payload.top_k, embedding_provider=embedding_provider,
+            reranker=reranker, rerank_candidates=rerank_candidates,
         )
         tender_citations = [
             citation_from_chunk(hit.chunk, section=hit.chunk.section_path).model_dump()

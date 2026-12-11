@@ -1,9 +1,13 @@
 """Document upload, version and ingestion endpoints."""
 
+from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
+from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 
 from app.api.deps import (
     IdempotencyKey,
@@ -15,6 +19,7 @@ from app.api.deps import (
 )
 from app.core.config import Settings
 from app.core.exceptions import AppError
+from app.domain.models import DocumentType
 from app.infrastructure.database import SQLiteDatabase, json_dumps
 from app.infrastructure.providers import EmbeddingProvider
 from app.infrastructure.storage import ObjectStorage
@@ -30,10 +35,10 @@ def _settings(request: Request) -> Settings:
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED, summary="上传文档")
 async def upload_document(
-    file: Annotated[UploadFile, File(description="待解析的 PDF 或 DOCX 文件")],
+    file: Annotated[UploadFile, File(description="待解析的 PDF、DOCX、Markdown 或 TXT 文件")],
     display_name: Annotated[str | None, Form()] = None,
     document_group_id: Annotated[str | None, Form()] = None,
-    document_type: Annotated[Literal["contract", "tender", "bid", "policy", "other"], Form()] = "contract",
+    document_type: Annotated[DocumentType, Form()] = "contract",
     idempotency_key: IdempotencyKey = None,
     request: Request = None,
     db: SQLiteDatabase = Depends(get_database),
@@ -53,11 +58,12 @@ async def upload_document(
         if previous:
             import json
             return json.loads(previous["response"])
-    data = await file.read()
+    settings = _settings(request)
+    data = await file.read(settings.max_upload_bytes + 1)
     service = DocumentIngestionService(
         db,
         storage,
-        _settings(request),
+        settings,
         embedding_provider,
     )
     try:
@@ -122,6 +128,56 @@ async def list_document_versions(document_id: str, db: SQLiteDatabase = Depends(
     if not service.get(document_id, owner_id):
         raise AppError(code="DOCUMENT_NOT_FOUND", message="文档不存在", status_code=404)
     return {"document_id": document_id, "items": service.versions(document_id, owner_id)}
+
+
+@router.get(
+    "/{document_id}/versions/{version_id}/pdf",
+    summary="预览指定版本的 PDF 原件",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+def preview_document_pdf(
+    document_id: str,
+    version_id: str,
+    db: SQLiteDatabase = Depends(get_database),
+    storage: ObjectStorage = Depends(get_storage),
+    current_user: dict[str, object] | None = Depends(get_request_user),
+) -> StreamingResponse:
+    """校验引用指定的版本及文档归属，分块传输原始 PDF。"""
+    owner_id = str(current_user["user_id"]) if current_user else None
+    row = db.one(
+        "SELECT v.filename,v.object_key FROM document_versions v "
+        "JOIN documents d ON d.document_id=v.document_id "
+        "WHERE v.document_id=? AND v.version_id=? AND d.owner_id IS ?",
+        (document_id, version_id, owner_id),
+    )
+    if row is None:
+        raise AppError(code="VERSION_NOT_FOUND", message="文档版本不存在", status_code=404)
+    if Path(row["filename"]).suffix.lower() != ".pdf":
+        raise AppError(code="PDF_PREVIEW_UNSUPPORTED", message="该文件版本不支持 PDF 预览", status_code=415)
+
+    try:
+        source = storage.open(row["object_key"])
+    except FileNotFoundError as exc:
+        raise AppError(code="SOURCE_NOT_FOUND", message="文档原件不存在", status_code=404) from exc
+
+    def read_pdf():
+        # 文档内容分块传输，正常完成或结束读取时关闭原件文件。
+        with source:
+            while chunk := source.read(64 * 1024):
+                yield chunk
+
+    filename = quote(row["filename"], safe="")
+    return StreamingResponse(
+        read_pdf(),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"inline; filename*=UTF-8''{filename}",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+        background=BackgroundTask(source.close),
+    )
 
 
 @router.post("/{document_id}/reindex", status_code=status.HTTP_202_ACCEPTED, summary="重新索引文档")

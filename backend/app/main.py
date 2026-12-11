@@ -11,7 +11,6 @@ from fastapi import FastAPI
 from starlette.concurrency import run_in_threadpool
 
 from app.api.router import api_router
-from app.api.routes.auth import router as auth_router
 from app.api.routes.health import router as health_router
 from app.core.config import BACKEND_ROOT, Settings, get_settings
 from app.core.exceptions import COMMON_ERROR_RESPONSES, register_exception_handlers
@@ -19,6 +18,7 @@ from app.core.logging import configure_logging
 from app.core.middleware import wrap_http_app
 from app.infrastructure.embedding import create_embedding_provider
 from app.infrastructure.llm.client import create_llm_provider
+from app.infrastructure.reranker import create_reranker
 from app.infrastructure.storage import LocalObjectStorage
 from app.infrastructure.database import SQLiteDatabase
 from app.infrastructure.tasks import TaskManager
@@ -27,7 +27,6 @@ from app.services.task_dispatcher import TaskRunnerFactory
 
 OPENAPI_TAGS = [
     {"name": "health", "description": "服务存活及已启用资源的就绪检查"},
-    {"name": "auth", "description": "用户注册、登录和当前用户信息"},
     {"name": "documents", "description": "文档上传、查询和版本管理"},
     {"name": "tasks", "description": "任务状态、执行事件和筛选结果"},
     {"name": "screening", "description": "多文档条件筛选"},
@@ -35,6 +34,7 @@ OPENAPI_TAGS = [
     {"name": "reviews", "description": "合同审阅、人工确认和报告"},
     {"name": "policies", "description": "制度版本确认与有范围问答"},
     {"name": "tenders", "description": "招标要求与投标文件证据对齐"},
+    {"name": "document-checks", "description": "跨文档核对、来源与人工处理"},
 ]
 
 
@@ -67,6 +67,8 @@ async def lifespan(application: FastAPI):
         application.state.embedding_provider = embedding_provider
         llm_provider = create_llm_provider(settings)
         application.state.llm_provider = llm_provider
+        reranker = create_reranker(settings)
+        application.state.reranker = reranker
         # Task rows persist only task_type and JSON payload. Rebuild their
         # runners before accepting HTTP traffic so a process crash after a
         # durable queue write does not leave work permanently queued.
@@ -76,6 +78,7 @@ async def lifespan(application: FastAPI):
             settings,
             embedding_provider,
             llm_provider,
+            reranker=reranker,
         )
         await run_in_threadpool(task_manager.recover_queued, runner_factory.resolve)
     except Exception:
@@ -90,7 +93,7 @@ async def lifespan(application: FastAPI):
             if callable(close):
                 close()
         database.close()
-        for attribute in ("llm_provider", "embedding_provider", "task_manager", "database", "storage"):
+        for attribute in ("reranker", "llm_provider", "embedding_provider", "task_manager", "database", "storage"):
             if hasattr(application.state, attribute):
                 delattr(application.state, attribute)
         raise
@@ -115,6 +118,7 @@ async def lifespan(application: FastAPI):
         database.close()
         del application.state.embedding_provider
         del application.state.llm_provider
+        del application.state.reranker
         del application.state.task_manager
         del application.state.database
         del application.state.storage
@@ -138,8 +142,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(application)
     application.include_router(health_router)
-    # 注册/登录不依赖已登录用户，因此放在受保护的业务路由之外。
-    application.include_router(auth_router, prefix="/api/v1/auth", tags=["auth"])
     application.include_router(api_router, prefix="/api/v1")
     return application
 

@@ -31,57 +31,6 @@ class RequestModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class RegisterRequest(RequestModel):
-    """创建用户所需的最小资料。"""
-
-    email: str = Field(min_length=3, max_length=320)
-    password: str = Field(min_length=8, max_length=128)
-    display_name: NonBlankString = Field(default="DocPilot 用户", max_length=80)
-
-    @model_validator(mode="after")
-    def normalize_email(self) -> Self:
-        """统一邮箱大小写和首尾空格，保证唯一性判断稳定。"""
-
-        normalized = self.email.strip().lower()
-        if "@" not in normalized or normalized.startswith("@") or normalized.endswith("@"):
-            raise ValueError("email must be a valid address")
-        if any(char.isspace() for char in normalized):
-            raise ValueError("email must be a valid address")
-        self.email = normalized
-        return self
-
-
-class LoginRequest(RequestModel):
-    """登录请求；错误响应不会区分邮箱不存在还是密码错误。"""
-
-    email: str = Field(min_length=3, max_length=320)
-    password: str = Field(min_length=1, max_length=128)
-
-    @model_validator(mode="after")
-    def normalize_email(self) -> Self:
-        self.email = self.email.strip().lower()
-        return self
-
-
-class UserResponse(BaseModel):
-    """可安全返回给前端的用户资料，不包含密码哈希。"""
-
-    user_id: NonBlankString
-    email: NonBlankString
-    display_name: NonBlankString
-    role: NonBlankString
-    created_at: NonBlankString
-
-
-class AuthResponse(BaseModel):
-    """注册或登录成功后的 Bearer 令牌和用户信息。"""
-
-    access_token: NonBlankString
-    token_type: Literal["bearer"] = "bearer"
-    expires_in: int = Field(gt=0, strict=True)
-    user: UserResponse
-
-
 class DocumentScope(RequestModel):
     """Explicit document/version scope; never imply access to every document."""
 
@@ -152,6 +101,52 @@ class ReviewCreateRequest(DocumentScope):
     """Create a review for an explicit document/version scope."""
 
 
+class PaperComparisonRequest(RequestModel):
+    version_ids: DocumentIds = Field(min_length=2, max_length=6)
+    question: NonBlankString | None = Field(default=None, max_length=500)
+
+
+class DocumentCheckScope(RequestModel):
+    """核对的两侧始终指向具体版本。"""
+
+    left_version_id: NonBlankString = Field(max_length=128)
+    right_version_id: NonBlankString = Field(max_length=128)
+
+    @model_validator(mode="after")
+    def distinct_versions(self) -> Self:
+        if self.left_version_id == self.right_version_id:
+            raise ValueError("document check requires two different versions")
+        return self
+
+
+class DocumentCheckEvidence(RequestModel):
+    page: int = Field(ge=1, strict=True)
+    quote: NonBlankString = Field(max_length=1200)
+
+
+class DocumentCheckCandidateRequest(DocumentCheckScope):
+    query: NonBlankString = Field(max_length=180)
+
+
+class DocumentCheckCreateRequest(DocumentCheckScope):
+    mode: Literal["clause_text", "procurement_total"]
+    item: NonBlankString = Field(max_length=180)
+    left_evidence: DocumentCheckEvidence | None = None
+    right_evidence: DocumentCheckEvidence | None = None
+
+    @model_validator(mode="after")
+    def automatic_amount_requires_originals(self) -> Self:
+        if self.mode == "procurement_total" and (self.left_evidence or self.right_evidence):
+            raise ValueError("procurement totals are extracted from the original versions")
+        return self
+
+
+class DocumentCheckDecisionRequest(RequestModel):
+    decision: Literal["confirmed", "returned", "needs_material"]
+    note: NonBlankString = Field(max_length=1000)
+    expected_version: int = Field(ge=1, strict=True)
+
+
 class ReviewDecisionRequest(RequestModel):
     decision: Literal["approved", "rejected"]
     note: str | None = None
@@ -161,6 +156,16 @@ class ReviewDecisionRequest(RequestModel):
 class ReviewUnresolvedRequest(RequestModel):
     """Close an evidence-insufficient review with an explicit human note."""
 
+    note: NonBlankString = Field(max_length=1000)
+    expected_version: int = Field(ge=1, strict=True)
+
+
+class ReviewSupplementRequest(RequestModel):
+    """提交同一审阅范围内的可回放原文，并启动新一轮核验。"""
+
+    version_id: NonBlankString = Field(max_length=128)
+    page: int = Field(ge=1, strict=True)
+    quote: NonBlankString = Field(max_length=1200)
     note: NonBlankString = Field(max_length=1000)
     expected_version: int = Field(ge=1, strict=True)
 

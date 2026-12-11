@@ -87,7 +87,7 @@ def test_fastapi_instance_alone_has_request_id(application):
 @pytest.mark.parametrize("method,path,kwargs,expected_status,code", [
     ("GET", "/not-a-route", {}, 404, "NOT_FOUND"),
     ("DELETE", "/health", {}, 405, "METHOD_NOT_ALLOWED"),
-    ("POST", "/api/v1/documents", {"files": {"file": ("test.txt", b"not a contract", "text/plain")}}, 400, "UNSUPPORTED_FILE"),
+    ("POST", "/api/v1/documents", {"files": {"file": ("test.bin", b"binary sample", "application/octet-stream")}}, 400, "UNSUPPORTED_FILE"),
     ("POST", "/api/v1/documents/screen", {"json": {"document_ids": ["doc_1"], "query": "金额超过100万", "conditions": {"amount": {"field": "amount", "operator": "gt", "value": 1000000}}}}, 404, "DOCUMENT_NOT_FOUND"),
     ("GET", "/api/v1/tasks/task_1/screening-result", {}, 404, "TASK_NOT_FOUND"),
     ("POST", "/api/v1/chat/session_1/ask", {"json": {"document_ids": ["doc_1"], "question": "付款条件是什么？"}}, 404, "SESSION_NOT_FOUND"),
@@ -179,6 +179,13 @@ def test_cors_preflight_and_invalid_request_id(application):
         assert allowed.status_code == 200
         assert UUID(allowed.headers["X-Request-ID"]).version == 4
 
+        # 制度工作台从前端端口跨域保存版本信息。
+        policy_update = client.options("/api/v1/policies/versions/ver_test/metadata", headers={
+            **headers, "Access-Control-Request-Method": "PUT",
+        })
+        assert policy_update.status_code == 200
+        assert policy_update.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
+
         rejected = client.options("/api/v1/documents", headers={
             **headers, "Origin": "https://untrusted.invalid",
         })
@@ -196,7 +203,7 @@ def test_openapi_routes_and_error_schema(application):
         assert client.get("/docs").status_code == 200
         schema = client.get("/openapi.json").json()
     assert {tag["name"] for tag in schema["tags"]} == {
-            "health", "auth", "documents", "tasks", "screening", "chat", "reviews", "policies", "tenders",
+            "health", "documents", "tasks", "screening", "chat", "reviews", "policies", "tenders", "document-checks",
     }
     assert "/api/v1/tasks/{task_id}/events" in schema["paths"]
     assert "/api/v1/reviews/{review_id}/findings/{finding_id}/decision" in schema["paths"]

@@ -314,7 +314,7 @@ class TaskManager:
             )
 
     def close_unresolved_in_transaction(
-        self, conn: Connection, review_id: str, owner_id: str | None
+        self, conn: Connection, review_id: str, owner_id: str | None, *, next_task_id: str | None = None,
     ) -> int:
         """Atomically close a human-gated task without claiming Agent success."""
 
@@ -330,10 +330,16 @@ class TaskManager:
                 "WHERE task_id=? AND status='waiting_human'",
                 (utc_now(), task_id),
             )
-            self._event_in_transaction(
-                conn, task_id, "task.closed_unresolved", "human_resolution", 100,
-                "人工确认本次审阅无法判断", {"result_ref": review_id},
-            )
+            if next_task_id:
+                self._event_in_transaction(
+                    conn, task_id, "task.evidence_supplemented", "human_resolution", 100,
+                    "已补充证据，转入新一轮核验", {"result_ref": review_id, "next_task_id": next_task_id},
+                )
+            else:
+                self._event_in_transaction(
+                    conn, task_id, "task.closed_unresolved", "human_resolution", 100,
+                    "人工确认本次审阅无法判断", {"result_ref": review_id},
+                )
         return len(rows)
 
     def _event(self, task_id: str, event_type: str, node: str, progress: int, message: str, data: dict[str, Any]) -> None:

@@ -1,13 +1,13 @@
 # Thresholds are demonstration policy values and require organization approval.
 playbook_id: supplier_contract
-version: "1.0.0"
+version: "1.1.0"
 rules:
   - rule_id: explicit_high_risk
     predicate: explicit_high_risk
     field: risk
     severity: high
     title: 合同包含明确高风险标记
-    explanation: 原文明确出现高风险、重大违约或无限责任表述。
+    explanation: 原文明确将合同标为高风险。
     recommendation: 由法务核对责任范围与例外，再做签署决定。
   - rule_id: payment_days_gt_60
     predicate: payment_days_gt

@@ -1,4 +1,4 @@
-"""用自编中文合同条款验证词法、向量和 RRF 检索功能。"""
+"""用自编中文合同条款验证词法、向量、RRF 和可选的模型重排。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,9 @@ from time import perf_counter
 from run_acord_retrieval_eval import PROJECT_ROOT, score_query, summarize
 
 from app.infrastructure.embedding import LocalSentenceTransformerEmbeddingProvider
+from app.infrastructure.reranker import LocalCrossEncoderReranker
 from app.rag.chunker import Chunk
+from app.rag.reranker import rerank
 from app.rag.retriever import reciprocal_rank_fusion, retrieve, retrieve_by_vector
 
 
@@ -72,12 +74,22 @@ def main() -> None:
         default=PROJECT_ROOT / "evals/datasets/zh_contract_smoke_v1.json",
     )
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--lexical-only", action="store_true", help="无需本地模型即可验证词法检索")
+    parser.add_argument("--min-vector-score", type=float, default=0.25, metavar="SCORE")
     parser.add_argument(
         "--embedding-model",
         default="BAAI/bge-small-zh-v1.5",
         help="本地已缓存的中文 SentenceTransformer 模型",
     )
+    parser.add_argument("--rerank-model", help="已下载的 Cross Encoder 模型目录或本地缓存模型 ID")
+    parser.add_argument("--rerank-candidates", type=int, default=20, metavar="N")
     args = parser.parse_args()
+    if args.lexical_only and args.rerank_model:
+        parser.error("--lexical-only cannot be combined with --rerank-model")
+    if not -1 <= args.min_vector_score <= 1:
+        parser.error("--min-vector-score must be between -1 and 1")
+    if not 2 <= args.rerank_candidates <= 100:
+        parser.error("--rerank-candidates must be between 2 and 100")
     chunks, queries = load_dataset(args.dataset)
     data_sha256 = hashlib.sha256(args.dataset.read_bytes()).hexdigest()
 
@@ -88,39 +100,53 @@ def main() -> None:
         lexical_results[query["id"]] = retrieve(chunks, query["text"], top_k=40)
         lexical_times[query["id"]] = (perf_counter() - start) * 1000
 
-    # 禁止缺缓存时自动联网下载；实际运行模型与语料哈希写进报告。
-    from sentence_transformers import SentenceTransformer
-
-    provider = LocalSentenceTransformerEmbeddingProvider(
-        args.embedding_model,
-        model_loader=lambda name, device: SentenceTransformer(
-            name, device=device, local_files_only=True
-        ),
-    )
-    start = perf_counter()
-    vectors = provider.embed([chunk.text for chunk in chunks])
-    index_seconds = perf_counter() - start
-    stored = list(zip(chunks, vectors))
-
     vector_results: dict[str, list] = {}
     vector_times: dict[str, float] = {}
-    for query in queries:
-        start = perf_counter()
-        query_vector = provider.embed([query["text"]])[0]
-        vector_results[query["id"]] = retrieve_by_vector(
-            stored, query_vector, top_k=40, min_score=0.25
+    provider = None
+    reranker = None
+    index_seconds = None
+    if not args.lexical_only:
+        # 禁止缺缓存时自动联网下载；实际运行模型与语料哈希写进报告。
+        from sentence_transformers import SentenceTransformer
+
+        provider = LocalSentenceTransformerEmbeddingProvider(
+            args.embedding_model,
+            model_loader=lambda name, device: SentenceTransformer(
+                name, device=device, local_files_only=True
+            ),
         )
-        vector_times[query["id"]] = (perf_counter() - start) * 1000
+        start = perf_counter()
+        vectors = provider.embed([chunk.text for chunk in chunks])
+        index_seconds = perf_counter() - start
+        stored = list(zip(chunks, vectors))
+
+        reranker = LocalCrossEncoderReranker(args.rerank_model) if args.rerank_model else None
+        if reranker is not None:
+            # 预热模型，避免把加载本地权重的时间混入单次查询耗时。
+            reranker.rank(queries[0]["text"], [chunk.text for chunk in chunks[:2]])
+
+        for query in queries:
+            start = perf_counter()
+            query_vector = provider.embed([query["text"]])[0]
+            vector_results[query["id"]] = retrieve_by_vector(
+                stored, query_vector, top_k=40, min_score=args.min_vector_score
+            )
+            vector_times[query["id"]] = (perf_counter() - start) * 1000
 
     modes: dict[str, dict] = {}
     all_ids = {chunk.chunk_id for chunk in chunks}
-    for mode in ("lexical", "vector", "hybrid"):
+    requested_modes = ["lexical"]
+    if provider is not None:
+        requested_modes.extend(("vector", "hybrid"))
+    if reranker is not None:
+        requested_modes.append("hybrid_rerank")
+    for mode in requested_modes:
         rows: list[dict] = []
         times: list[float] = []
         for query in queries:
             query_id = query["id"]
             lexical = lexical_results[query_id]
-            vector = vector_results[query_id]
+            vector = vector_results.get(query_id, [])
             if mode == "lexical":
                 ranked = lexical[:10]
                 elapsed = lexical_times[query_id]
@@ -128,13 +154,20 @@ def main() -> None:
                 ranked = vector[:10]
                 elapsed = vector_times[query_id]
             else:
-                # 模拟生产逻辑：双路存在时 RRF 融合，否则选可用一路。
-                ranked = (
-                    reciprocal_rank_fusion((lexical, vector), top_k=10)
+                # 两个混合模式共用召回结果，仅比较候选池内的顺序变化。
+                start = perf_counter()
+                pool_size = max(10, args.rerank_candidates) if mode == "hybrid_rerank" else 10
+                candidates = (
+                    reciprocal_rank_fusion((lexical, vector), top_k=pool_size)
                     if lexical and vector
-                    else (vector or lexical)[:10]
+                    else (vector or lexical)[:pool_size]
                 )
-                elapsed = lexical_times[query_id] + vector_times[query_id]
+                ranked = (
+                    rerank(candidates, query["text"], reranker, top_k=10, candidate_limit=args.rerank_candidates)
+                    if mode == "hybrid_rerank" and reranker is not None
+                    else candidates[:10]
+                )
+                elapsed = lexical_times[query_id] + vector_times[query_id] + (perf_counter() - start) * 1000
             top_ids = [item.chunk.chunk_id for item in ranked]
             relevant = set(query["relevant_ids"])
             labels = {item_id: 2 if item_id in relevant else 0 for item_id in all_ids}
@@ -143,6 +176,7 @@ def main() -> None:
                     "query_id": query_id,
                     "relevant_ids": sorted(relevant),
                     "top_ids": top_ids,
+                    "missing_relevant_at_5": sorted(relevant.difference(top_ids[:5])),
                     "at_5": score_query(top_ids, labels, 5),
                     "at_10": score_query(top_ids, labels, 10),
                 }
@@ -157,13 +191,19 @@ def main() -> None:
         "scope": "自编条款级内存冒烟测试；非真实合同、非端到端质量评测",
         "corpus_count": len(chunks),
         "query_count": len(queries),
-        "embedding_provider": provider.provider_name,
-        "embedding_model": provider.model_name,
-        "embedding_device": "cpu",
-        "index_embedding_seconds": index_seconds,
         "relevance_policy": "每个查询人工指定 relevant_ids；其余语料均为 0 分",
         "modes": modes,
     }
+    if provider is not None:
+        report.update(
+            embedding_provider=provider.provider_name,
+            embedding_model=provider.model_name,
+            embedding_device="cpu",
+            index_embedding_seconds=index_seconds,
+            min_vector_score=args.min_vector_score,
+        )
+    if reranker is not None:
+        report["rerank"] = {"model": args.rerank_model, "candidate_limit": args.rerank_candidates, "device": "cpu"}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({key: value["summary"] for key, value in modes.items()}, indent=2))

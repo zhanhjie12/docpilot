@@ -40,10 +40,11 @@ def test_model_assistance_filters_unreplayable_values_and_foreign_findings():
         "fields": [
             {"name": "liability_cap", "value": "无限责任", "citation_id": "cite_chunk"},
             {"name": "amount", "value": "100万元", "citation_id": "cite_chunk"},
+            {"name": "amount", "value": "无限责任", "citation_id": "cite_chunk"},
         ],
         "risk_explanations": [
-            {"finding_id": "finding", "citation_id": "cite_chunk", "quote_span": "无限责任", "explanation": "需要人工审阅责任范围"},
-            {"finding_id": "foreign", "citation_id": "cite_chunk", "quote_span": "无限责任", "explanation": "伪造风险"},
+            {"finding_id": "finding", "citation_id": "cite_chunk", "quote_span": "无限责任"},
+            {"finding_id": "foreign", "citation_id": "cite_chunk", "quote_span": "无限责任"},
         ],
     })
     result = suggest_review_assistance(_state(), provider)
@@ -54,6 +55,7 @@ def test_model_assistance_filters_unreplayable_values_and_foreign_findings():
     assert [(item["finding_id"], item["status"]) for item in result["risk_explanations"]] == [
         ("finding", "draft_needs_review")
     ]
+    assert result["risk_explanations"][0]["explanation"] == "原文有无限责任"
 
 
 def test_model_assistance_invalid_json_fails_closed():

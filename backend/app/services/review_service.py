@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from app.agents.graph import build_default_graph
-from app.agents.state import TaskState, WorkflowEvent
+from app.agents.state import EvidenceRef, TaskState, WorkflowEvent
 from app.agents.supervisor import Supervisor
 from app.infrastructure.database import SQLiteDatabase, json_dumps, utc_now
-from app.infrastructure.providers import EmbeddingProvider, LLMProvider
+from app.infrastructure.providers import EmbeddingProvider, LLMProvider, Reranker
 from app.infrastructure.tasks import TaskContext
 
 
@@ -69,6 +69,9 @@ def review_runner(
     payload: dict[str, Any],
     embedding_provider: EmbeddingProvider | None = None,
     llm_provider: LLMProvider | None = None,
+    *,
+    reranker: Reranker | None = None,
+    rerank_candidates: int = 20,
 ):
     """创建 TaskManager runner；检索、抽取、风险和证据核验由 AgentGraph 执行。"""
 
@@ -101,6 +104,11 @@ def review_runner(
                 version_ids=payload.get("version_ids") or [],
                 user_id=payload.get("owner_id"),
             )
+            state.supplemental_evidence = [
+                EvidenceRef.model_validate(item) for item in payload.get("supplemental_evidence", [])
+            ]
+            state.previous_task_id = payload.get("previous_task_id")
+            state.supplement_note = payload.get("supplement_note")
         _save_state(db, review_id, state)
         db.run("UPDATE reviews SET status=?,updated_at=? WHERE review_id=?", ("running", utc_now(), review_id))
 
@@ -120,7 +128,11 @@ def review_runner(
                 )
 
         try:
-            state = build_default_graph(db, embedding_provider, llm_provider=llm_provider).run(state, on_event=on_event)
+            graph = build_default_graph(
+                db, embedding_provider, llm_provider=llm_provider,
+                reranker=reranker, rerank_candidates=rerank_candidates,
+            )
+            state = graph.run(state, on_event=on_event)
             _save_state(db, review_id, state)
             if state.status == "failed":
                 raise RuntimeError("Agent 审阅失败：" + "; ".join(state.errors)[:300])

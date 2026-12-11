@@ -5,25 +5,31 @@ from __future__ import annotations
 import hashlib
 import io
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from uuid import uuid4
 
-from app.core.config import Settings
+from app.core.config import BACKEND_ROOT, Settings
+from app.domain.models import DocumentType
 from app.infrastructure.database import SQLiteDatabase, row_document, row_version, utc_now
 from app.infrastructure.providers import EmbeddingProvider
 from app.infrastructure.storage import ObjectStorage
 from app.infrastructure.tasks import TaskContext
 from app.repositories.document_repository import DocumentRepository
-from app.services.document_parser import parse_document
-from app.services.extraction_service import extract_facts
+from app.services.document_analysis import classify_document, resolve_archive
+from app.services.document_parser import DocumentParseError, decode_text_source, parse_document
+from app.services.extraction_service import extract_facts, resolve_extracted_facts
 from app.rag.chunker import chunk_pages
 from app.rag.embeddings import embed_chunks
 
 
 ALLOWED_MIME = {
-    "application/pdf": ".pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/pdf": {".pdf"},
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {".docx"},
+    "text/markdown": {".md"},
+    "text/x-markdown": {".md"},
+    "text/plain": {".md", ".txt"},
 }
+ALLOWED_EXTENSIONS = sorted(set().union(*ALLOWED_MIME.values()))
 
 
 class IngestionError(ValueError):
@@ -56,13 +62,14 @@ class DocumentIngestionService:
         """在写入对象存储前校验扩展名、内容签名和大小。"""
 
         suffix = Path(filename or "").suffix.lower()
-        if not suffix or suffix not in {".pdf", ".docx"}:
-            raise IngestionError("UNSUPPORTED_FILE", "仅支持 PDF 或 DOCX 文件", details={"allowed_extensions": [".pdf", ".docx"]})
-        expected = ALLOWED_MIME.get(mime_type)
-        if expected and expected != suffix:
+        if suffix not in ALLOWED_EXTENSIONS:
+            raise IngestionError("UNSUPPORTED_FILE", "仅支持 PDF、DOCX、Markdown 和 TXT", details={"allowed_extensions": ALLOWED_EXTENSIONS})
+        mime = mime_type.partition(";")[0].strip().lower()
+        expected = ALLOWED_MIME.get(mime)
+        if expected and suffix not in expected:
             raise IngestionError("UNSUPPORTED_FILE", "文件扩展名与 MIME 类型不匹配")
-        if mime_type not in ALLOWED_MIME and mime_type not in {"application/octet-stream", ""}:
-            raise IngestionError("UNSUPPORTED_FILE", "仅支持 PDF 或 DOCX 文件", details={"allowed_types": list(ALLOWED_MIME)})
+        if mime not in ALLOWED_MIME and mime not in {"application/octet-stream", ""}:
+            raise IngestionError("UNSUPPORTED_FILE", "仅支持 PDF、DOCX、Markdown 和 TXT", details={"allowed_types": list(ALLOWED_MIME)})
         if not data:
             raise IngestionError("EMPTY_FILE", "文件不能为空")
         if suffix == ".pdf" and not data.lstrip().startswith(b"%PDF"):
@@ -71,12 +78,18 @@ class DocumentIngestionService:
             raise IngestionError("UNSUPPORTED_FILE", "文件内容不是有效的 DOCX")
         if len(data) > self.settings.max_upload_bytes:
             raise IngestionError("FILE_TOO_LARGE", "文件超过大小限制", details={"max_bytes": self.settings.max_upload_bytes}, status_code=413)
+        if suffix in {".md", ".txt"}:
+            try:
+                if not decode_text_source(data).strip():
+                    raise IngestionError("EMPTY_FILE", "文本文件不能为空")
+            except DocumentParseError as error:
+                raise IngestionError("UNSUPPORTED_FILE", str(error)) from error
 
     def create_version(self, *, filename: str, display_name: str | None, document_group_id: str | None, mime_type: str, data: bytes, owner_id: str | None = None, document_type: str = "contract") -> dict[str, Any]:
         """保存新版本；相同内容命中哈希时返回已有文档而不重复建任务。"""
 
         self.validate_upload(filename, mime_type, data)
-        if document_type not in {"contract", "tender", "bid", "policy", "other"}:
+        if document_type not in get_args(DocumentType):
             raise IngestionError("DOCUMENT_TYPE_INVALID", "不支持的文档类型")
         digest = hashlib.sha256(data).hexdigest()
         duplicate_sql = (
@@ -123,10 +136,19 @@ class DocumentIngestionService:
         context.update(15, "parse", "正在解析文档", "node.started")
         try:
             with self.storage.open(version["object_key"]) as stream:
-                parsed = parse_document(stream.read(), version["mime_type"], version["filename"])
+                ocr_dir = self.settings.ocr_tessdata_dir
+                parsed = parse_document(
+                    stream.read(), version["mime_type"], version["filename"],
+                    ocr_tessdata_dir=BACKEND_ROOT / ocr_dir if ocr_dir is not None else None,
+                    ocr_languages=self.settings.ocr_languages,
+                )
             # 解析成功立即保存页和块结构；后续索引失败时仍保留原文证据，
             # 同时把文档准确地停留在 parsed 状态。
-            self.documents.save_parsed(document_id, version_id, parsed)
+            archive = classify_document(
+                version["filename"], (dict(text=page.text, text_source=page.text_source) for page in parsed.pages),
+                document_type=version["_document_type"],
+            )
+            self.documents.save_parsed(document_id, version_id, parsed, archive)
         except Exception as exc:
             message = str(exc)[:240]
             self.documents.mark_failed(
@@ -136,8 +158,8 @@ class DocumentIngestionService:
                 message=message or "文档解析失败",
             )
             raise
-        context.update(60, "parse", f"已解析 {len(parsed.pages)} 页")
-        facts = extract_facts(parsed.text)
+        context.update(60, "parsed", f"已解析 {len(parsed.pages)} 页")
+        facts = extract_facts("\n\n".join(page.text for page in parsed.pages if page.text_source == "native"))
         chunks = chunk_pages(parsed.pages, document_id, version_id)
         embedding_batch = None
         if self.embedding_provider is not None:
@@ -175,6 +197,17 @@ class DocumentIngestionService:
             "created_at": row["created_at"], "updated_at": row.get("updated_at", row["created_at"]),
         }
 
+    @staticmethod
+    def _version_payload(row: dict[str, Any]) -> dict[str, Any]:
+        """旧版本缓存按保存的正文校正，历史审阅记录独立保留。"""
+
+        version = row_version(row)
+        version.pop("_document_type", None)
+        version["extracted_facts"] = resolve_extracted_facts(
+            version["extracted_facts"], version.get("extracted_text")
+        )
+        return version
+
     def get(self, document_id: str, owner_id: str | None = None) -> dict[str, Any] | None:
         """读取当前身份的文档；匿名身份只读取匿名文档。"""
 
@@ -184,16 +217,19 @@ class DocumentIngestionService:
         )
         if not row:
             return None
-        version = self.db.one("SELECT * FROM document_versions WHERE version_id=?", (row["latest_version_id"],))
+        version_row = self.documents.get_version(document_id, row["latest_version_id"]) if row["latest_version_id"] else None
+        version = self._version_payload(version_row) if version_row else None
         doc = row_document(row)
+        archive = resolve_archive(doc["filename"], doc.get("document_type", "contract"), version["parsed_content"] if version else {})
         return {
             "document_id": doc["document_id"], "filename": doc["filename"], "display_name": doc["display_name"],
             "document_group_id": doc["document_group_id"], "document_type": doc.get("document_type", "contract"), "mime_type": doc["mime_type"], "status": doc["status"],
+            "archive": archive,
             "page_count": doc["page_count"], "parser_name": doc["parser_name"], "parser_version": doc["parser_version"],
-            "quality_warnings": doc["quality_warnings"], "facts": doc["extracted_facts"],
+            "quality_warnings": doc["quality_warnings"], "facts": version["extracted_facts"] if version else {},
             "failure": ({"code": doc["failure_code"], "message": doc["failure_message"]} if doc.get("failure_code") else None),
             "latest_version_id": doc["latest_version_id"], "created_at": doc["created_at"], "updated_at": doc["updated_at"],
-            "latest_version": row_version(version) if version else None,
+            "latest_version": version,
         }
 
     def list(self, status: str | None, limit: int, cursor: str | None, owner_id: str | None = None) -> dict[str, Any]:
@@ -220,4 +256,4 @@ class DocumentIngestionService:
             "WHERE v.document_id=? AND d.owner_id IS ? ORDER BY v.version_number DESC",
             (document_id, owner_id),
         )
-        return [row_version(row) for row in rows]
+        return [self._version_payload(row) for row in rows]

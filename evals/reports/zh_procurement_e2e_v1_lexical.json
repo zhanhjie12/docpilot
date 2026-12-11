@@ -1,0 +1,743 @@
+{
+  "dataset_id": "zh_procurement_e2e_v1",
+  "labels_sha256": "28ccc0187c31f21eb20e676a0b177e22c558db350b672651701469f9418f0818",
+  "annotation_status": {
+    "pending_human_review": 10
+  },
+  "configuration": {
+    "device": "lexical",
+    "embedding_model": null,
+    "ocr": true,
+    "parser": "1.28.2",
+    "top_k": 5,
+    "playbook": "1.1.0",
+    "llm_provider": "mock",
+    "reranker": "disabled"
+  },
+  "summary": {
+    "pilot_documents": 9,
+    "indexed_documents": 9,
+    "reports_published": 8,
+    "exports_ok": 9,
+    "expected_qa": 30,
+    "executed_qa": 30,
+    "answerable": 21,
+    "unanswerable": 9,
+    "qa": {
+      "false_refusal": 21,
+      "correct_refusal": 9
+    },
+    "gold_page_hits": 14,
+    "qa_citations": 81,
+    "qa_citations_replayed": 81,
+    "agent_citations": 95,
+    "agent_citations_replayed": 95,
+    "metadata_fields": {
+      "correct": 6,
+      "missing": 7,
+      "wrong": 1
+    },
+    "agent_fields": {
+      "blocked": 1,
+      "missing": 8,
+      "correct": 5
+    },
+    "risk_labels": {
+      "positive": 0,
+      "negative": 2
+    },
+    "risk": {
+      "true_negative": 2
+    },
+    "upload": {
+      "n": 9,
+      "p50_ms": 650.33,
+      "p95_ms": 2704.74
+    },
+    "question": {
+      "n": 30,
+      "p50_ms": 21.76,
+      "p95_ms": 23.2
+    },
+    "review": {
+      "n": 9,
+      "p50_ms": 425.43,
+      "p95_ms": 499.77
+    }
+  },
+  "rows": [
+    {
+      "id": "cn_proc_001",
+      "split": "pilot",
+      "questions": [
+        {
+          "id": "amount",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 2,
+          "replayed": 2,
+          "latency_ms": 23.2
+        },
+        {
+          "id": "late_fee",
+          "category": "late_payment",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 2,
+          "replayed": 2,
+          "latency_ms": 21.77
+        },
+        {
+          "id": "late_fixed",
+          "category": "unanswerable",
+          "answerable": false,
+          "outcome": "correct_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": null,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 19.98
+        },
+        {
+          "id": "amount_paraphrased",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 2,
+          "replayed": 2,
+          "latency_ms": 19.33
+        }
+      ],
+      "upload_ms": 2704.74,
+      "index_status": "succeeded",
+      "pages": 18,
+      "ocr_pages": [
+        17,
+        18
+      ],
+      "unreadable_pages": [],
+      "review_ms": 213.95,
+      "review_status": "waiting_human",
+      "review_node": "retrieve",
+      "issue_codes": [
+        "ocr_unconfirmed"
+      ],
+      "analysis": {
+        "report_published": false,
+        "fields": [
+          {
+            "name": "amount",
+            "metadata": "correct",
+            "outcome": "blocked"
+          }
+        ],
+        "risks": [],
+        "agent_citations": 0,
+        "agent_citations_replayed": 0
+      },
+      "exports_ok": true
+    },
+    {
+      "id": "cn_proc_002",
+      "split": "pilot",
+      "questions": [
+        {
+          "id": "amount",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": false,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 22.28
+        },
+        {
+          "id": "payment",
+          "category": "payment",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": false,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 23.07
+        },
+        {
+          "id": "final_amount",
+          "category": "unanswerable",
+          "answerable": false,
+          "outcome": "correct_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": null,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 22.12
+        }
+      ],
+      "upload_ms": 678.63,
+      "index_status": "succeeded",
+      "pages": 13,
+      "ocr_pages": [],
+      "unreadable_pages": [],
+      "review_ms": 429.96,
+      "review_status": "succeeded",
+      "review_node": "report",
+      "issue_codes": [],
+      "analysis": {
+        "report_published": true,
+        "fields": [
+          {
+            "name": "amount",
+            "metadata": "missing",
+            "outcome": "missing"
+          }
+        ],
+        "risks": [],
+        "agent_citations": 15,
+        "agent_citations_replayed": 15
+      },
+      "exports_ok": true
+    },
+    {
+      "id": "cn_proc_003",
+      "split": "pilot",
+      "questions": [
+        {
+          "id": "amount",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 22.39
+        },
+        {
+          "id": "payment",
+          "category": "payment",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 1,
+          "replayed": 1,
+          "latency_ms": 22.08
+        },
+        {
+          "id": "skip_trial",
+          "category": "unanswerable",
+          "answerable": false,
+          "outcome": "correct_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": null,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 22.06
+        },
+        {
+          "id": "amount_paraphrased",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 22.01
+        }
+      ],
+      "upload_ms": 868.23,
+      "index_status": "succeeded",
+      "pages": 29,
+      "ocr_pages": [],
+      "unreadable_pages": [],
+      "review_ms": 432.07,
+      "review_status": "succeeded",
+      "review_node": "report",
+      "issue_codes": [],
+      "analysis": {
+        "report_published": true,
+        "fields": [
+          {
+            "name": "amount",
+            "metadata": "missing",
+            "outcome": "missing"
+          }
+        ],
+        "risks": [
+          {
+            "rule_id": "auto_renewal_short_notice",
+            "expected": false,
+            "outcome": "true_negative"
+          }
+        ],
+        "agent_citations": 9,
+        "agent_citations_replayed": 9
+      },
+      "exports_ok": true
+    },
+    {
+      "id": "cn_proc_004",
+      "split": "pilot",
+      "questions": [
+        {
+          "id": "amount",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 23.67
+        },
+        {
+          "id": "late_fee",
+          "category": "late_payment",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 2,
+          "replayed": 2,
+          "latency_ms": 18.15
+        },
+        {
+          "id": "full_payment",
+          "category": "unanswerable",
+          "answerable": false,
+          "outcome": "correct_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": null,
+          "citations": 1,
+          "replayed": 1,
+          "latency_ms": 19.09
+        },
+        {
+          "id": "amount_paraphrased",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 2,
+          "replayed": 2,
+          "latency_ms": 18.83
+        }
+      ],
+      "upload_ms": 312.63,
+      "index_status": "succeeded",
+      "pages": 6,
+      "ocr_pages": [],
+      "unreadable_pages": [],
+      "review_ms": 417.6,
+      "review_status": "succeeded",
+      "review_node": "report",
+      "issue_codes": [],
+      "analysis": {
+        "report_published": true,
+        "fields": [
+          {
+            "name": "amount",
+            "metadata": "correct",
+            "outcome": "correct"
+          },
+          {
+            "name": "payment_days",
+            "metadata": "correct",
+            "outcome": "correct"
+          }
+        ],
+        "risks": [],
+        "agent_citations": 6,
+        "agent_citations_replayed": 6
+      },
+      "exports_ok": true
+    },
+    {
+      "id": "cn_proc_005",
+      "split": "pilot",
+      "questions": [
+        {
+          "id": "amount",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": false,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 21.6
+        },
+        {
+          "id": "payment",
+          "category": "payment",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 21.94
+        },
+        {
+          "id": "late_interest",
+          "category": "unanswerable",
+          "answerable": false,
+          "outcome": "correct_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": null,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 21.53
+        }
+      ],
+      "upload_ms": 755.16,
+      "index_status": "succeeded",
+      "pages": 12,
+      "ocr_pages": [],
+      "unreadable_pages": [],
+      "review_ms": 394.46,
+      "review_status": "succeeded",
+      "review_node": "report",
+      "issue_codes": [],
+      "analysis": {
+        "report_published": true,
+        "fields": [
+          {
+            "name": "amount",
+            "metadata": "missing",
+            "outcome": "missing"
+          }
+        ],
+        "risks": [],
+        "agent_citations": 15,
+        "agent_citations_replayed": 15
+      },
+      "exports_ok": true
+    },
+    {
+      "id": "cn_proc_006",
+      "split": "pilot",
+      "questions": [
+        {
+          "id": "amount",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": false,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 22.82
+        },
+        {
+          "id": "retention",
+          "category": "payment",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": false,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 21.69
+        },
+        {
+          "id": "late_interest",
+          "category": "unanswerable",
+          "answerable": false,
+          "outcome": "correct_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": null,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 22.35
+        }
+      ],
+      "upload_ms": 650.33,
+      "index_status": "succeeded",
+      "pages": 12,
+      "ocr_pages": [],
+      "unreadable_pages": [],
+      "review_ms": 499.77,
+      "review_status": "succeeded",
+      "review_node": "report",
+      "issue_codes": [],
+      "analysis": {
+        "report_published": true,
+        "fields": [
+          {
+            "name": "amount",
+            "metadata": "missing",
+            "outcome": "missing"
+          },
+          {
+            "name": "payment_days",
+            "metadata": "correct",
+            "outcome": "correct"
+          }
+        ],
+        "risks": [],
+        "agent_citations": 16,
+        "agent_citations_replayed": 16
+      },
+      "exports_ok": true
+    },
+    {
+      "id": "cn_proc_007",
+      "split": "pilot",
+      "questions": [
+        {
+          "id": "amount",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": false,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 19.46
+        },
+        {
+          "id": "duration",
+          "category": "duration",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 20.57
+        },
+        {
+          "id": "full_payment",
+          "category": "unanswerable",
+          "answerable": false,
+          "outcome": "correct_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": null,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 20.51
+        }
+      ],
+      "upload_ms": 398.76,
+      "index_status": "succeeded",
+      "pages": 9,
+      "ocr_pages": [],
+      "unreadable_pages": [],
+      "review_ms": 391.69,
+      "review_status": "succeeded",
+      "review_node": "report",
+      "issue_codes": [],
+      "analysis": {
+        "report_published": true,
+        "fields": [
+          {
+            "name": "amount",
+            "metadata": "missing",
+            "outcome": "missing"
+          },
+          {
+            "name": "duration_days",
+            "metadata": "wrong",
+            "outcome": "missing"
+          }
+        ],
+        "risks": [
+          {
+            "rule_id": "auto_renewal_short_notice",
+            "expected": false,
+            "outcome": "true_negative"
+          }
+        ],
+        "agent_citations": 13,
+        "agent_citations_replayed": 13
+      },
+      "exports_ok": true
+    },
+    {
+      "id": "cn_proc_008",
+      "split": "pilot",
+      "questions": [
+        {
+          "id": "amount",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 21.25
+        },
+        {
+          "id": "prepayment",
+          "category": "payment",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 21.76
+        },
+        {
+          "id": "prepayment_calendar",
+          "category": "unanswerable",
+          "answerable": false,
+          "outcome": "correct_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": null,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 21.98
+        }
+      ],
+      "upload_ms": 517.03,
+      "index_status": "succeeded",
+      "pages": 14,
+      "ocr_pages": [],
+      "unreadable_pages": [],
+      "review_ms": 425.43,
+      "review_status": "succeeded",
+      "review_node": "report",
+      "issue_codes": [],
+      "analysis": {
+        "report_published": true,
+        "fields": [
+          {
+            "name": "amount",
+            "metadata": "missing",
+            "outcome": "missing"
+          },
+          {
+            "name": "payment_days",
+            "metadata": "correct",
+            "outcome": "correct"
+          }
+        ],
+        "risks": [],
+        "agent_citations": 11,
+        "agent_citations_replayed": 11
+      },
+      "exports_ok": true
+    },
+    {
+      "id": "cn_proc_010",
+      "split": "pilot",
+      "questions": [
+        {
+          "id": "amount",
+          "category": "amount",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": false,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 20.63
+        },
+        {
+          "id": "late_fee_first",
+          "category": "late_payment",
+          "answerable": true,
+          "outcome": "false_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": true,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 20.95
+        },
+        {
+          "id": "late_fee_flat",
+          "category": "unanswerable",
+          "answerable": false,
+          "outcome": "correct_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": null,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 22.59
+        }
+      ],
+      "upload_ms": 539.87,
+      "index_status": "succeeded",
+      "pages": 19,
+      "ocr_pages": [],
+      "unreadable_pages": [],
+      "review_ms": 436.9,
+      "review_status": "succeeded",
+      "review_node": "report",
+      "issue_codes": [],
+      "analysis": {
+        "report_published": true,
+        "fields": [
+          {
+            "name": "amount",
+            "metadata": "missing",
+            "outcome": "missing"
+          },
+          {
+            "name": "payment_days",
+            "metadata": "correct",
+            "outcome": "correct"
+          }
+        ],
+        "risks": [],
+        "agent_citations": 10,
+        "agent_citations_replayed": 10
+      },
+      "exports_ok": true
+    },
+    {
+      "id": "cn_proc_009",
+      "split": "diagnostic",
+      "questions": [
+        {
+          "id": "final_amount",
+          "category": "unanswerable",
+          "answerable": false,
+          "outcome": "correct_refusal",
+          "evidence_status": "related_insufficient",
+          "gold_evidence_hit": null,
+          "citations": 3,
+          "replayed": 3,
+          "latency_ms": 20.72
+        }
+      ],
+      "upload_ms": 298.54,
+      "index_status": "succeeded",
+      "pages": 4,
+      "ocr_pages": [],
+      "unreadable_pages": [],
+      "review_ms": 398.99,
+      "review_status": "succeeded",
+      "review_node": "report",
+      "issue_codes": [],
+      "analysis": {
+        "report_published": true,
+        "fields": [
+          {
+            "name": "amount",
+            "metadata": "correct",
+            "outcome": "correct"
+          }
+        ],
+        "risks": [],
+        "agent_citations": 10,
+        "agent_citations_replayed": 10
+      },
+      "exports_ok": true
+    }
+  ]
+}

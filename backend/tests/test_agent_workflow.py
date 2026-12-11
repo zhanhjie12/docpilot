@@ -54,8 +54,8 @@ def test_supervisor_rejects_unbounded_task_and_serializes_state():
         raise AssertionError("unbounded task type must be rejected")
 
 
-def test_review_graph_requires_citations_before_report():
-    """有引用的抽取结果可以完成；报告只能出现在验证之后。"""
+def test_review_graph_rejects_citations_without_a_source():
+    """只有内存引用且无法回放到原文时，验证应阻止报告。"""
 
     supervisor = Supervisor()
     state = supervisor.create_state(
@@ -79,10 +79,12 @@ def test_review_graph_requires_citations_before_report():
         }
     )
     result = graph.run(state)
-    assert result.status == "succeeded"
-    assert result.report is not None
-    assert result.report["status"] == "succeeded"
-    assert result.node_results["verify"].status == "succeeded"
+    assert result.status == "waiting_human"
+    assert result.report is None
+    verification = result.node_results["verify"]
+    assert verification.status == "waiting_human"
+    assert verification.error.startswith("无依据")
+    assert "report" not in result.node_results
 
 
 def test_missing_evidence_enters_waiting_human():

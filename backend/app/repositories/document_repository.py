@@ -25,7 +25,8 @@ class DocumentRepository:
 
     def get_version(self, document_id: str, version_id: str) -> dict[str, Any] | None:
         return self.db.one(
-            "SELECT * FROM document_versions WHERE version_id=? AND document_id=?",
+            "SELECT v.*, d.document_type AS _document_type FROM document_versions v "
+            "JOIN documents d ON d.document_id=v.document_id WHERE v.version_id=? AND v.document_id=?",
             (version_id, document_id),
         )
 
@@ -74,12 +75,16 @@ class DocumentRepository:
         document_id: str,
         version_id: str,
         parsed: ParsedDocument,
+        archive: dict[str, Any] | None = None,
     ) -> None:
         """Persist the replayable page/block structure before indexing."""
 
         now = utc_now()
         warnings = json_dumps(parsed.quality_warnings)
-        parsed_content = json_dumps(parsed.to_dict())
+        content = parsed.to_dict()
+        if archive is not None:
+            content["archive"] = archive
+        parsed_content = json_dumps(content)
         with self.db.transaction() as conn:
             version = conn.execute(
                 "UPDATE document_versions SET status=?,page_count=?,parser_name=?,parser_version=?,"

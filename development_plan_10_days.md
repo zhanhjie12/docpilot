@@ -1,7 +1,9 @@
 ﻿# DocPilot：10 个开发日详细实施日志
 
-> 更新时间：2026-10-21  
-> 计划状态：合同 Agent 可靠性链路已推进；真实中文业务验收仍待人工标注  
+> 更新时间：2026-11-21
+>
+> 计划状态：已运行真实中文采购合同端到端试评，独立人工复核待完成
+>
 > 时间预算：10 个开发日，每日 4–6 小时，合计约 50 小时。  
 > 本文件保留 development_plan_10_days.md 文件名，避免既有链接失效。
 
@@ -22,7 +24,12 @@
 | 7 | Playbook v1 | ◐ 基础完成 | 五类可追溯规则；企业阈值和误报率待校准 |
 | 8 | Checkpoint 与恢复 | ◐ 基础完成 | 审阅节点快照与过期租约恢复测试 |
 | 9 | 任务租约与人工继续 | ◐ 基础完成 | Claim、Lease、Finding 人工决定、证据不足结案及页面刷新恢复；人工补证后重跑待补 |
-| 10 | 全链路验收与演示 | ◐ 进行中 | 后端回归和前端构建通过；真实中文业务验收待执行 |
+| 10 | 全链路验收与演示 | ◐ 进行中 | 真实中文采购合同双配置试评完成，独立人工复核待完成 |
+
+### 2026-11-21 实施记录
+
+- 固定 9 份中文采购合同候选和 30 道问题，另有 1 份参考文本单列。标注依据在运行前核对 PDF 哈希与原页锚点，状态为待人工复核。
+- 用独立的 FastAPI 测试实例跑注册、上传、解析、问答、审阅与报告导出。对照纯词法和本地 GPU 混合检索，详见[试评报告](evals/reports/zh_procurement_e2e_v1.md)。
 
 ### 2026-10-21 实施记录
 
@@ -492,8 +499,8 @@ LLM 只基于 Day 4 检索到的 Evidence 生成候选字段。所有候选必�
 | --- | --- | --- |
 | 新建 | backend/app/agents/prompts/extraction_v1.py | Prompt 名称、版本和纯函数构造器。 |
 | 新建 | backend/app/agents/schemas/extraction.py | extra=forbid 的候选 Pydantic Schema。 |
-| 修改 | backend/app/agents/prompts/__init__.py | 导出稳定 Prompt 接口。 |
-| 修改 | backend/app/agents/schemas/__init__.py | 导出稳定 Schema 接口。 |
+| 按需新建 | backend/app/agents/prompts/__init__.py | 独立提示词模块落地时导出公共接口。 |
+| 按需新建 | backend/app/agents/schemas/__init__.py | 独立 Schema 模块落地时导出公共接口。 |
 | 修改 | backend/app/agents/extraction_agent.py | 保留规则抽取，增加 LLM 候选合并。 |
 | 修改 | backend/app/agents/verification_agent.py | 校验候选引用、范围和文本支持关系。 |
 | 修改 | backend/app/agents/state.py | ExtractedField 增加 source 与 prompt_version，保持旧快照兼容。 |
@@ -651,7 +658,7 @@ Set-Location D:\go\docpilot\backend
 | 操作 | 文件 | 实施内容 |
 | --- | --- | --- |
 | 新建 | backend/app/agents/runtime/checkpoint.py | CheckpointStore、CheckpointRecord 和恢复验证。 |
-| 修改 | backend/app/agents/runtime/__init__.py | 导出 Runtime 公共接口。 |
+| 按需新建 | backend/app/agents/runtime/__init__.py | 独立 Runtime 模块落地时导出公共接口。 |
 | 修改 | backend/app/agents/graph.py | 成功节点后保存 Checkpoint。 |
 | 修改 | backend/app/agents/state.py | 状态版本与安全序列化。 |
 | 修改 | backend/app/services/review_service.py | 从 Checkpoint 新建或恢复状态。 |

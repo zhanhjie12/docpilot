@@ -11,6 +11,22 @@ from app.core.config import Settings
 from app.infrastructure.providers import LLMProvider
 
 
+EVIDENCE_INSTRUCTIONS = "仅使用提供的证据。只返回符合要求的 JSON；无证据时返回空列表。"
+
+
+def _responses_text(payload: dict[str, Any]) -> str:
+    """提取已完成的助手文本，跳过推理项、工具结果和拒答。"""
+    if payload.get("status") not in (None, "completed") or payload.get("error") is not None:
+        raise ValueError("Responses request did not complete")
+    return "".join(
+        part["text"]
+        for item in payload["output"]
+        if item["type"] == "message" and item["role"] == "assistant"
+        for part in item["content"]
+        if part["type"] == "output_text"
+    )
+
+
 class LLMProviderError(RuntimeError):
     """A sanitized error safe to record in a workflow event."""
 
@@ -35,6 +51,7 @@ class OpenAICompatibleLLMProvider:
 
     def __init__(self, settings: Settings, *, client: httpx.Client | None = None) -> None:
         self.model = settings.llm_model
+        self.wire_api = settings.llm_wire_api
         self._api_key = settings.llm_api_key
         self._owns_client = client is None
         self.client = client or httpx.Client(
@@ -46,18 +63,34 @@ class OpenAICompatibleLLMProvider:
     def generate(self, prompt: str, *, response_schema: dict) -> str:
         """Return JSON text after checking transport and response envelope."""
 
+        if self.wire_api == "responses":
+            # 兼容只支持普通文本的中转站，仍由应用层验证输出 Schema。
+            instructions = EVIDENCE_INSTRUCTIONS
+            if response_schema:
+                instructions += "\n输出结构：" + json.dumps(response_schema, ensure_ascii=False)
+            path = "responses"
+            request_body = {
+                "model": self.model,
+                "instructions": instructions,
+                "input": prompt,
+                "store": False,
+                "stream": False,
+            }
+        else:
+            path = "chat/completions"
+            request_body = {
+                "model": self.model,
+                "temperature": 0,
+                "messages": [
+                    {"role": "system", "content": EVIDENCE_INSTRUCTIONS},
+                    {"role": "user", "content": prompt},
+                ],
+            }
         try:
             response = self.client.post(
-                "chat/completions",
+                path,
                 headers={"Authorization": f"Bearer {self._api_key}"},
-                json={
-                    "model": self.model,
-                    "temperature": 0,
-                    "messages": [
-                        {"role": "system", "content": "仅使用提供的证据。只返回符合要求的 JSON；无证据时返回空列表。"},
-                        {"role": "user", "content": prompt},
-                    ],
-                },
+                json=request_body,
             )
             response.raise_for_status()
         except httpx.TimeoutException as exc:
@@ -71,7 +104,13 @@ class OpenAICompatibleLLMProvider:
             raise LLMProviderError("LLM_UPSTREAM_UNAVAILABLE") from exc
         try:
             payload: Any = response.json()
-            content = payload["choices"][0]["message"]["content"]
+            if not isinstance(payload, dict):
+                raise ValueError("invalid response envelope")
+            content = (
+                _responses_text(payload)
+                if self.wire_api == "responses"
+                else payload["choices"][0]["message"]["content"]
+            )
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("empty response")
             return content

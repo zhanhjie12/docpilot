@@ -1,23 +1,9 @@
-import type { AgentWorkflow, AuthResponse, ChatAnswer, ChatSession, Document, DocumentType, Finding, FindingDecision, PolicyAnswer, ReportFormat, ScreeningResult, TaskSummary, TenderCheckResult, TenderRequirementResult, User } from "../../types";
+import type { AgentWorkflow, ChatAnswer, ChatSession, Document, DocumentType, Finding, FindingDecision, PolicyAnswer, ReportFormat, ReviewSupplement, ScreeningResult, TaskSummary, TenderCheckResult, TenderRequirementResult } from "../../types";
+import type { Citation, DocumentAnalysis, DocumentCheck, DocumentCheckAction, DocumentCheckInput, DocumentCheckListItem, DocumentCheckScope, DocumentVersion, ModelPaperBrief, PaperComparison } from "../../types";
 
 // API_BASE 指向 FastAPI 的版本化前缀；API_ROOT 用于访问不带 /api/v1 的就绪探针。
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "http://localhost:8000/api/v1";
 const API_ROOT = API_BASE.replace(/\/api\/v1\/?$/, "");
-const AUTH_TOKEN_KEY = "docpilot.access_token";
-
-// 令牌只保存在浏览器本地，后续接入 SSO 时可替换为安全 Cookie 或统一身份 SDK。
-export function getAccessToken(): string | null {
-  return window.localStorage.getItem(AUTH_TOKEN_KEY);
-}
-
-export function clearAccessToken(): void {
-  window.localStorage.removeItem(AUTH_TOKEN_KEY);
-}
-
-function saveAuth(response: AuthResponse): AuthResponse {
-  window.localStorage.setItem(AUTH_TOKEN_KEY, response.access_token);
-  return response;
-}
 
 export class ApiError extends Error {
   code: string;
@@ -31,12 +17,10 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // 所有请求统一解析错误信封，页面只需要处理 ApiError.message。
-  const accessToken = getAccessToken();
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       Accept: "application/json",
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -49,34 +33,51 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 // 文档列表用于左侧工作区，并返回可继续分页的游标。
-export async function listDocuments(): Promise<{ items: Document[]; next_cursor: string | null }> { return request("/documents"); }
+export async function listDocuments(cursor?: string): Promise<{ items: Document[]; next_cursor: string | null }> {
+  return request(cursor ? `/documents?cursor=${encodeURIComponent(cursor)}` : "/documents");
+}
+
+export async function getDocument(documentId: string): Promise<Document> {
+  return request(`/documents/${encodeURIComponent(documentId)}`);
+}
+
+function documentVersionPath(documentId: string, versionId: string): string {
+  return `/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(versionId)}`;
+}
+
+export async function getDocumentAnalysis(documentId: string, versionId: string, signal: AbortSignal): Promise<DocumentAnalysis> {
+  return request(`${documentVersionPath(documentId, versionId)}/analysis`, { signal });
+}
+
+export async function getModelPaperBrief(documentId: string, versionId: string, signal: AbortSignal): Promise<ModelPaperBrief> {
+  return request(`${documentVersionPath(documentId, versionId)}/paper-brief`, { method: "POST", signal });
+}
+
+export async function runDocumentModelAnalysis(documentId: string, versionId: string): Promise<DocumentAnalysis> {
+  return request(`${documentVersionPath(documentId, versionId)}/analysis`, { method: "POST" });
+}
+
+export async function comparePapers(versionIds: string[], question?: string, signal?: AbortSignal): Promise<PaperComparison> {
+  return request("/research/compare", {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal,
+    body: JSON.stringify({ version_ids: versionIds, question }),
+  });
+}
+
+export async function getAnnotatedDocument(documentId: string, versionId: string, signal?: AbortSignal): Promise<{ file: Blob; filename: string; count: number }> {
+  const response = await fetch(`${API_BASE}${documentVersionPath(documentId, versionId)}/annotated`, { signal });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(body?.error?.message ?? "下载标注副本失败", body?.error?.code, body?.error?.request_id);
+  }
+  const disposition = response.headers.get("content-disposition")?.match(/filename\*=UTF-8''([^;]+)/i);
+  return {
+    file: await response.blob(), filename: disposition ? decodeURIComponent(disposition[1]) : "docpilot-annotated",
+    count: Number(response.headers.get("x-docpilot-annotations") ?? "0"),
+  };
+}
 
 export interface UploadResult extends Document { task_id: string | null; }
-
-export async function registerUser(email: string, password: string, displayName: string): Promise<AuthResponse> {
-  // 注册成功后直接保存令牌，让用户无需重复填写登录表单。
-  const response = await request<AuthResponse>("/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password, display_name: displayName }),
-  });
-  return saveAuth(response);
-}
-
-export async function loginUser(email: string, password: string): Promise<AuthResponse> {
-  // 登录和注册共用统一响应结构，页面只需要更新一个 User 状态。
-  const response = await request<AuthResponse>("/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  });
-  return saveAuth(response);
-}
-
-export async function getCurrentUser(): Promise<User> {
-  const response = await request<User>("/auth/me");
-  return response;
-}
 
 export async function checkHealth(): Promise<boolean> {
   try {
@@ -113,7 +114,12 @@ export async function createReview(documentIds: string[]): Promise<{ review_id: 
 // 风险发现和问答会话都以当前文档 ID 作为边界。
 export async function getFindings(reviewId: string): Promise<{ items: Finding[] }> { return request(`/reviews/${encodeURIComponent(reviewId)}/findings`); }
 // 返回已持久化的 Agent 节点快照，页面刷新后也能展示字段与待确认原因。
-export async function getReviewWorkflow(reviewId: string): Promise<{ state: AgentWorkflow | null; status: string }> { return request(`/reviews/${encodeURIComponent(reviewId)}/workflow`); }
+export async function getReviewWorkflow(reviewId: string): Promise<{ state: AgentWorkflow | null; status: string; task_id: string | null; version: number }> { return request(`/reviews/${encodeURIComponent(reviewId)}/workflow`); }
+export async function supplementReview(reviewId: string, evidence: ReviewSupplement): Promise<{ task_id: string; version: number }> {
+  return request(`/reviews/${encodeURIComponent(reviewId)}/supplement`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(evidence),
+  });
+}
 export async function closeUnresolvedReview(reviewId: string, note: string): Promise<{ status: "closed_unresolved"; version: number }> {
   const review = await request<{ version: number }>(`/reviews/${encodeURIComponent(reviewId)}`);
   return request(`/reviews/${encodeURIComponent(reviewId)}/close-unresolved`, {
@@ -132,11 +138,9 @@ export async function decideFinding(reviewId: string, finding: Finding, decision
 
 // 报告接口返回 JSON 或纯文本；下载时保留原始字节，避免再次序列化破坏格式。
 export async function getReviewReport(reviewId: string, format: ReportFormat): Promise<Blob> {
-  const accessToken = getAccessToken();
   const response = await fetch(`${API_BASE}/reviews/${encodeURIComponent(reviewId)}/report?format=${format}`, {
     headers: {
       Accept: format === "json" ? "application/json" : "text/plain",
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     },
   });
   if (!response.ok) {
@@ -145,6 +149,26 @@ export async function getReviewReport(reviewId: string, format: ReportFormat): P
   }
   return response.blob();
 }
+// 读取引用指定的 PDF 版本，由后端校验资源归属。
+export async function getDocumentPdf(documentId: string, versionId: string, signal: AbortSignal): Promise<Blob> {
+  const path = `/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(versionId)}/pdf`;
+  const response = await fetch(`${API_BASE}${path}`, {
+    signal,
+    headers: {
+      Accept: "application/pdf",
+    },
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(body?.error?.message ?? `无法读取 PDF 原件（HTTP ${response.status}）`, body?.error?.code, body?.error?.request_id);
+  }
+  const pdf = await response.blob();
+  if (pdf.type !== "application/pdf" || !pdf.size) {
+    throw new ApiError("服务未返回可以预览的 PDF 原件");
+  }
+  return pdf;
+}
+
 export async function createChatSession(documentId: string): Promise<ChatSession> { return request("/chat/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document_ids: [documentId] }) }); }
 // 问题提交后由后端检索证据，返回值包含 answer 和 citations。
 export async function askQuestion(sessionId: string, documentId: string, question: string): Promise<ChatAnswer> { return request(`/chat/${encodeURIComponent(sessionId)}/ask`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document_ids: [documentId], question, top_k: 5 }) }); }
@@ -163,4 +187,38 @@ export async function checkTender(tenderVersionId: string, bidVersionId: string,
 
 export async function listTenderRequirements(versionId: string): Promise<TenderRequirementResult> {
   return request(`/tenders/versions/${encodeURIComponent(versionId)}/requirements`);
+}
+
+export async function listDocumentVersions(documentId: string): Promise<{ items: DocumentVersion[] }> {
+  return request(`/documents/${encodeURIComponent(documentId)}/versions`);
+}
+
+export async function findDocumentCheckCandidates(scope: DocumentCheckScope, query: string): Promise<Record<"left" | "right", Citation[]>> {
+  return request("/document-checks/candidates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...scope, query }) });
+}
+
+export async function createDocumentCheck(input: DocumentCheckInput): Promise<DocumentCheck> {
+  return request("/document-checks", {
+    method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify(input),
+  });
+}
+
+export async function listDocumentChecks(documentId: string): Promise<{ items: DocumentCheckListItem[] }> {
+  return request(`/document-checks?document_id=${encodeURIComponent(documentId)}`);
+}
+
+export async function getDocumentCheck(checkId: string): Promise<DocumentCheck> {
+  return request(`/document-checks/${encodeURIComponent(checkId)}`);
+}
+
+export async function decideDocumentCheck(check: DocumentCheck, decision: DocumentCheckAction, note: string): Promise<DocumentCheck> {
+  return request(`/document-checks/${encodeURIComponent(check.check_id)}/decision`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ decision, note, expected_version: check.version }),
+  });
+}
+
+export async function exportDocumentCheck(checkId: string): Promise<Blob> {
+  const result = await request<DocumentCheck>(`/document-checks/${encodeURIComponent(checkId)}/report`);
+  return new Blob([JSON.stringify(result, null, 2)], { type: "application/json" });
 }

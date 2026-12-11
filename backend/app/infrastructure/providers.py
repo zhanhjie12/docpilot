@@ -20,4 +20,4 @@ class EmbeddingProvider(Protocol):
 
 class Reranker(Protocol):
     def rank(self, query: str, passages: Sequence[str]) -> list[float]:
-        """Return one relevance score per passage."""
+        """按输入顺序返回每个片段的相关性分数，分数越高越相关。"""

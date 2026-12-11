@@ -1,8 +1,4 @@
-"""基于词法和向量检索的证据型文档问答。
-
-路由返回带稳定引用的原文片段。后续 Agent 或 LLM 生成答案时可以复用同一组
-证据，无需改变检索接口。
-"""
+"""基于文档范围、原文回放和确定性规则的证据问答。"""
 
 from __future__ import annotations
 
@@ -11,15 +7,15 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, Request, status
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import get_database, get_embedding_provider, get_llm_provider, get_request_user
+from app.api.deps import RerankerDependency, get_database, get_embedding_provider, get_llm_provider, get_request_user
 from app.core.exceptions import AppError
 from app.domain.schemas import ChatAskRequest, ChatSessionCreateRequest
 from app.infrastructure.database import SQLiteDatabase, json_dumps, json_loads, utc_now
 from app.infrastructure.providers import EmbeddingProvider, LLMProvider
-from app.rag.citations import citation_from_chunk
+from app.rag.citations import replay_chunk_citations
 from app.rag.retriever import RetrievedChunk
 from app.rag.search import search_chunks
-from app.services.evidence_answer import select_answer_spans
+from app.services.evidence_answer import answer_contract_amount, answer_from_evidence, answer_with_model, is_contract_amount_question
 
 
 router = APIRouter()
@@ -166,6 +162,7 @@ async def ask_question(
     embedding_provider: EmbeddingProvider | None = Depends(get_embedding_provider),
     llm_provider: LLMProvider = Depends(get_llm_provider),
     current_user: dict[str, object] | None = Depends(get_request_user),
+    reranker: RerankerDependency = None,
 ):
     """检索相关片段、保存问答消息，并返回可追溯引用。"""
 
@@ -193,49 +190,25 @@ async def ask_question(
         top_k=payload.top_k,
         embedding_provider=embedding_provider,
         min_vector_score=settings.embedding_min_score,
+        reranker=reranker,
+        rerank_candidates=settings.rerank_candidates,
     )
     results = _select_answer_evidence(
         results,
         min_vector_score=settings.embedding_min_score,
     )
 
-    result_document_ids = tuple(
-        dict.fromkeys(item.chunk.document_id for item in results)
+    citations = replay_chunk_citations(
+        db, [item.chunk for item in results], owner_id, explicit_versions=tuple(payload.version_ids or ()),
     )
-    filenames: dict[str, str] = {}
-    if result_document_ids:
-        placeholders = ",".join("?" for _ in result_document_ids)
-        filenames = {
-            row["document_id"]: row["filename"]
-            for row in db.all(
-                "SELECT document_id,filename FROM documents "
-                f"WHERE document_id IN ({placeholders})",
-                result_document_ids,
-            )
-        }
-
-    citations = [
-        citation_from_chunk(
-            item.chunk,
-            section=item.chunk.section_path,
-        ).model_dump()
-        for item in results
-    ]
-    # MVP 阶段直接返回证据片段；后续 Agent 可以在此基础上生成自然语言总结。
-    snippets = [
-        f"{filenames.get(item.chunk.document_id, item.chunk.document_id)}："
-        f"{item.chunk.text}"
-        for item in results
-    ]
-    # A model may select exact source spans; free model prose never becomes a cited answer.
-    spans = await run_in_threadpool(select_answer_spans, payload.question, citations, llm_provider)
-    if spans:
-        answer = "根据原文：" + "；".join(
-            f"{item['quote_span']} [{item['citation_id']}]" for item in spans
+    if is_contract_amount_question(payload.question):
+        answer = await run_in_threadpool(
+            answer_contract_amount, db, citations,
+            document_ids=payload.document_ids, version_ids=payload.version_ids,
         )
     else:
-        answer = "\n".join(snippets) if snippets else None
-    status_value = "answered" if citations else "insufficient_evidence"
+        answer = answer_from_evidence(payload.question, citations)
+    answer = await run_in_threadpool(answer_with_model, payload.question, citations, answer, llm_provider)
     now = utc_now()
     # 用户问题和助手证据都持久化，刷新页面后仍可查看完整对话。
     db.run(
@@ -259,18 +232,12 @@ async def ask_question(
             f"msg_{uuid4().hex}",
             session_id,
             "assistant",
-            answer or "",
-            json_dumps(citations),
+            answer["answer"] or answer["reason"],
+            json_dumps(answer["citations"]),
             now,
         ),
     )
-    return {
-        "answer": answer,
-        "status": status_value,
-        "needs_confirmation": False,
-        "citations": citations,
-        "answer_type": "model_selected_quote" if spans else "quoted_evidence",
-    }
+    return answer
 
 
 @router.get("/{session_id}/messages", summary="查询问答历史")

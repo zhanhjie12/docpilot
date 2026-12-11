@@ -52,7 +52,15 @@ def test_four_business_rules_have_stable_cited_results():
     _field("payment_days", 90, "付款期限：90日。", status="unknown"),
     _field("renewal", "本合同不自动续约，提前15日另行协商。", "本合同不自动续约，提前15日另行协商。"),
     _field("liability_cap", "乙方不承担无限责任。", "乙方不承担无限责任。"),
+    _field("risk", "high", "合同约定不承担无限责任。"),
+    _field("liability_cap", "若触发附件条件，乙方承担无限责任。", "若触发附件条件，乙方承担无限责任。"),
+    _field("liability_cap", "乙方承担无限责任。", "乙方承担无限责任。但赔偿责任以合同价款为限。"),
     _field("dispute_resolution", "争议不由乙方所在地人民法院管辖。", "争议不由乙方所在地人民法院管辖。"),
+    _field("dispute_resolution", "争议由乙方所在地人民法院管辖。", "争议由乙方所在地人民法院管辖。"),
+    _field("renewal", "经双方书面同意后方可自动续约。", "经双方书面同意后方可自动续约，提前15日书面通知。"),
+    _field("renewal", "到期自动续约。", "到期自动续约，变更收款账户须提前15日书面通知。"),
+    _field("renewal", "到期自动续约。", "到期自动续约，提前15日支付。"),
+    _field("payment_days", 90, "首付款在合同生效后90日内支付。"),
 ])
 def test_uncertain_or_below_threshold_fields_do_not_create_risks(field: ExtractedField):
     assert evaluate_playbook("task_1", [field]) == []

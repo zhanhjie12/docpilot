@@ -5,14 +5,14 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import get_database, get_embedding_provider, get_llm_provider, get_request_user
+from app.api.deps import RerankCandidates, RerankerDependency, get_database, get_embedding_provider, get_request_user
 from app.core.exceptions import AppError
 from app.domain.schemas import PolicyAskRequest, PolicyMetadataRequest
 from app.infrastructure.database import SQLiteDatabase, utc_now
-from app.infrastructure.providers import EmbeddingProvider, LLMProvider
-from app.rag.citations import citation_from_chunk
+from app.infrastructure.providers import EmbeddingProvider
+from app.rag.citations import replay_chunk_citations
 from app.rag.search import search_chunks
-from app.services.evidence_answer import select_answer_spans
+from app.services.evidence_answer import answer_from_evidence
 
 
 router = APIRouter()
@@ -56,8 +56,9 @@ async def ask_policy(
     payload: PolicyAskRequest,
     db: SQLiteDatabase = Depends(get_database),
     embedding_provider: EmbeddingProvider | None = Depends(get_embedding_provider),
-    llm_provider: LLMProvider = Depends(get_llm_provider),
     current_user: dict[str, object] | None = Depends(get_request_user),
+    reranker: RerankerDependency = None,
+    rerank_candidates: RerankCandidates = 20,
 ):
     """Select effective versions before retrieval; surface overlaps for review."""
 
@@ -88,22 +89,19 @@ async def ask_policy(
     if any(len(versions) > 1 for versions in families.values()):
         raise AppError(code="POLICY_VERSION_CONFLICT", message="存在同时适用的制度版本，请人工确认", status_code=409)
     if not applicable:
-        return {"answer": None, "status": "insufficient_evidence", "needs_confirmation": True,
-                "reason": "没有已确认且在指定日期生效的制度版本", "citations": [], "policy_versions": []}
+        return {
+            **answer_from_evidence(payload.question, [], reason="没有已确认且在指定日期生效的制度版本。"),
+            "policy_versions": [],
+        }
     version_ids = [row["version_id"] for row in applicable]
     results = await run_in_threadpool(
         search_chunks, db, payload.question, version_ids=version_ids,
         top_k=payload.top_k, embedding_provider=embedding_provider,
+        reranker=reranker, rerank_candidates=rerank_candidates,
     )
-    citations = [citation_from_chunk(item.chunk, section=item.chunk.section_path).model_dump() for item in results]
-    spans = await run_in_threadpool(select_answer_spans, payload.question, citations, llm_provider)
-    answer = (
-        "根据原文：" + "；".join(f"{span['quote_span']} [{span['citation_id']}]" for span in spans)
-        if spans else "\n".join(f"{item['quote']} [{item['citation_id']}]" for item in citations[:2]) or None
-    )
+    citations = replay_chunk_citations(db, [item.chunk for item in results], owner_id, explicit_versions=tuple(version_ids))
     return {
-        "answer": answer, "status": "answered" if answer else "insufficient_evidence",
-        "needs_confirmation": not bool(answer), "citations": citations,
+        **answer_from_evidence(payload.question, citations),
         "policy_versions": [
             {key: row[key] for key in ("version_id", "policy_family_id", "issuer", "org_scope", "effective_from", "effective_to")}
             for row in applicable

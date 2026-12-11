@@ -130,6 +130,15 @@ class SQLiteDatabase:
                 );
                 CREATE INDEX IF NOT EXISTS idx_documents_status ON documents(status);
                 CREATE INDEX IF NOT EXISTS idx_versions_document ON document_versions(document_id, version_number DESC);
+                CREATE TABLE IF NOT EXISTS document_model_annotations (
+                    version_id TEXT PRIMARY KEY REFERENCES document_versions(version_id) ON DELETE CASCADE,
+                    payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS document_paper_briefs (
+                    version_id TEXT PRIMARY KEY REFERENCES document_versions(version_id) ON DELETE CASCADE,
+                    cache_key TEXT NOT NULL,
+                    payload TEXT NOT NULL
+                );
                 -- Policy applicability is separate from the upload revision number.
                 CREATE TABLE IF NOT EXISTS policy_versions (
                     version_id TEXT PRIMARY KEY REFERENCES document_versions(version_id) ON DELETE CASCADE,
@@ -250,6 +259,25 @@ class SQLiteDatabase:
                     updated_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_agent_runs_review ON agent_runs(review_id);
+                CREATE TABLE IF NOT EXISTS document_checks (
+                    check_id TEXT PRIMARY KEY,
+                    owner_id TEXT,
+                    left_document_id TEXT NOT NULL,
+                    right_document_id TEXT NOT NULL,
+                    snapshot TEXT NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_document_checks_owner ON document_checks(owner_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS document_check_decisions (
+                    check_id TEXT NOT NULL REFERENCES document_checks(check_id) ON DELETE CASCADE,
+                    version INTEGER NOT NULL,
+                    actor_id TEXT,
+                    decision TEXT NOT NULL,
+                    note TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(check_id, version)
+                );
                 CREATE TABLE IF NOT EXISTS chat_sessions (
                     session_id TEXT PRIMARY KEY,
                     owner_id TEXT,

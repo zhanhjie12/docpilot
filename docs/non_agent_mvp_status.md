@@ -13,7 +13,7 @@ contract:
 | Evidence Q&A | Scope-limited keyword retrieval with citations and an explicit insufficient-evidence state |
 | Review | Deterministic contract rules, findings, citations, optimistic human decisions and version diff |
 | Reports | JSON, Markdown and CSV export |
-| Authentication | Registration, login, current-user recovery, configurable required auth and owner-scoped resources |
+| Workspace access | Direct local access, with owner isolation for existing account-bound resources |
 | Agent engine | Fixed P0 plans, serializable state, bounded retries, deterministic extraction/risk nodes, Citation verification and reports |
 | Web UI | React/Vite upload, document list, task progress, screening, findings, evidence and Q&A panels |
 

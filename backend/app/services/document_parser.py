@@ -1,4 +1,4 @@
-"""文档解析模块：把 PDF/DOCX 转换成可定位、可引用的结构化内容。"""
+"""不同文件格式的解析器输出可定位、可引用的统一文档结构。"""
 
 from __future__ import annotations
 
@@ -135,6 +135,42 @@ class PyMuPDFDocumentParser:
     supported_mime_types = ("application/pdf",)
     supported_extensions = (".pdf",)
 
+    def __init__(self, ocr_tessdata_dir: Path | None = None, ocr_languages: str = "chi_sim+eng") -> None:
+        self.ocr_tessdata_dir = ocr_tessdata_dir
+        self.ocr_languages = ocr_languages
+
+    @staticmethod
+    def _tables(source_page: object, drafts: list[_BlockDraft]) -> list[_BlockDraft]:
+        """保留有明确边线的原生 PDF 表格单元格，并合并同位置的重复文本块。"""
+
+        tables: list[_BlockDraft] = []
+        try:
+            detected = source_page.find_tables(strategy="lines_strict").tables
+            for index, table in enumerate(detected):
+                rows = [[(value or "").strip().replace("\n", " ") for value in row] for row in table.extract()]
+                if len(rows) < 2 or table.col_count < 2 or sum(bool(cell) for row in rows for cell in row) < 4:
+                    continue
+                text = "\n".join(" | ".join(row).rstrip() for row in rows)
+                tables.append(_BlockDraft(
+                    block_type="table", text=text, bbox=tuple(table.bbox), table_rows=rows,
+                    source_ref=f"pdf:page={source_page.number + 1}:table={index}",
+                ))
+        except (AttributeError, RuntimeError, ValueError):
+            # 表格识别失败时保留可回放的原生文本，避免吞掉相关条款。
+            return drafts
+        if not tables:
+            return drafts
+        for table in tables:
+            x0, y0, x1, y1 = table.bbox
+            drafts = [
+                draft for draft in drafts
+                if not draft.bbox or not (
+                    x0 <= draft.bbox[0] < draft.bbox[2] <= x1
+                    and y0 <= draft.bbox[1] < draft.bbox[3] <= y1
+                )
+            ]
+        return sorted([*drafts, *tables], key=lambda draft: (draft.bbox[1], draft.bbox[0]) if draft.bbox else (0, 0))
+
     def parse(self, data: bytes, filename: str = "") -> ParsedDocument:
         # 延迟导入可选依赖，让不需要 PDF 的测试和命令仍能启动服务。
         try:
@@ -144,6 +180,8 @@ class PyMuPDFDocumentParser:
 
         pages: list[ParsedPage] = []
         empty_pages: list[int] = []
+        ocr_pages: list[int] = []
+        ocr_attempts = 0
         document_offset = 0
         try:
             with pymupdf.open(stream=data, filetype="pdf") as pdf:
@@ -155,10 +193,24 @@ class PyMuPDFDocumentParser:
                 for page_index, source_page in enumerate(pdf):
                     page_number = page_index + 1
                     # 使用文本字典保留字号、字体和坐标，后续才能生成标题和 Citation。
-                    page_dict = source_page.get_text("dict", sort=True)
+                    page_dict = source_page.get_text("dict", sort=True, flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
                     source_blocks = [
                         block for block in page_dict.get("blocks", []) if block.get("type", 0) == 0
                     ]
+                    if self.ocr_tessdata_dir and not source_blocks and ocr_attempts < 24:
+                        # 控制渲染像素和页数。未识别的页继续标记为解析不足。
+                        if source_page.rect.width * source_page.rect.height * (180 / 72) ** 2 <= 8_000_000:
+                            ocr_attempts += 1
+                            try:
+                                textpage = source_page.get_textpage_ocr(
+                                    language=self.ocr_languages, tessdata=str(self.ocr_tessdata_dir),
+                                    dpi=180, full=True,
+                                )
+                                source_blocks = source_page.get_text("dict", sort=True, textpage=textpage).get("blocks", [])
+                            except (RuntimeError, OSError, ValueError):
+                                source_blocks = []
+                            if source_blocks:
+                                ocr_pages.append(page_number)
                     font_sizes = [
                         float(span.get("size", 0.0))
                         for block in source_blocks
@@ -210,6 +262,8 @@ class PyMuPDFDocumentParser:
                             )
                         )
 
+                    if drafts and page_number not in ocr_pages:
+                        drafts = self._tables(source_page, drafts)
                     parsed_page = _assemble_page(
                         drafts,
                         page_number=page_number,
@@ -217,6 +271,8 @@ class PyMuPDFDocumentParser:
                         width=float(source_page.rect.width),
                         height=float(source_page.rect.height),
                     )
+                    if page_number in ocr_pages:
+                        parsed_page.text_source = "ocr"
                     # 记录空页告警，但保留页码，保证原文位置仍然连续。
                     if not parsed_page.text:
                         empty_pages.append(page_number)
@@ -234,6 +290,8 @@ class PyMuPDFDocumentParser:
         if empty_pages:
             page_list = ", ".join(str(page) for page in empty_pages)
             warnings.append(f"pages without selectable text: {page_list}")
+        if ocr_pages:
+            warnings.append("OCR pages require human evidence confirmation: " + ", ".join(map(str, ocr_pages)))
         parsed = ParsedDocument(
             pages=pages,
             parser_name=self.name,
@@ -339,13 +397,77 @@ class PythonDocxDocumentParser:
         return parsed
 
 
+_MARKDOWN_HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+\S")
+_TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
+
+
+def decode_text_source(data: bytes) -> str:
+    """UTF-8 source used both for indexing and for replaying line anchors."""
+
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise DocumentParseError("请使用 UTF-8 编码保存 Markdown 或 TXT") from error
+    if "\0" in text:
+        raise DocumentParseError("文本文件包含二进制内容")
+    return text
+
+
+class TextDocumentParser:
+    name = "text"
+    supported_mime_types = ("text/markdown", "text/x-markdown", "text/plain")
+    supported_extensions = (".md", ".txt")
+
+    def parse(self, data: bytes, filename: str = "") -> ParsedDocument:
+        markdown = Path(filename).suffix.lower() == ".md"
+        drafts: list[_BlockDraft] = []
+        lines: list[str] = []
+        first_line = 1
+
+        def save_paragraph() -> None:
+            if not lines:
+                return
+            table = markdown and len(lines) >= 2 and _TABLE_SEPARATOR.fullmatch(lines[1])
+            rows = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in [lines[0], *lines[2:]]] if table else []
+            drafts.append(_BlockDraft(
+                block_type="table" if table else "paragraph", text="\n".join(lines),
+                table_rows=rows, source_ref=f"text:lines={first_line}-{first_line + len(lines) - 1}",
+            ))
+            lines.clear()
+
+        for line_number, line in enumerate(decode_text_source(data).splitlines(), start=1):
+            heading = _MARKDOWN_HEADING.match(line) if markdown else None
+            if heading or not line.strip():
+                save_paragraph()
+                if heading:
+                    drafts.append(_BlockDraft("heading", line, heading_level=len(heading.group(1)),
+                                              source_ref=f"text:lines={line_number}-{line_number}"))
+                continue
+            if not lines:
+                first_line = line_number
+            lines.append(line)
+        save_paragraph()
+        if not drafts:
+            raise DocumentParseError("文本文件没有可提取的正文")
+        parsed = ParsedDocument(
+            pages=[_assemble_page(drafts, page_number=1, document_offset=0)],
+            parser_name="markdown" if markdown else "plain-text", parser_version="1",
+        )
+        parsed.validate_locations()
+        return parsed
+
+
 PARSERS: tuple[DocumentParser, ...] = (
     PyMuPDFDocumentParser(),
     PythonDocxDocumentParser(),
+    TextDocumentParser(),
 )
 
 
-def parse_document(source: bytes | Path, mime_type: str, filename: str = "") -> ParsedDocument:
+def parse_document(
+    source: bytes | Path, mime_type: str, filename: str = "", *,
+    ocr_tessdata_dir: Path | None = None, ocr_languages: str = "chi_sim+eng",
+) -> ParsedDocument:
     """Select a format parser and reject empty or unsupported input."""
 
     # 允许传入 Path 方便后台任务读取文件，也允许传入 bytes 方便 API 和测试复用。
@@ -360,5 +482,7 @@ def parse_document(source: bytes | Path, mime_type: str, filename: str = "") -> 
     for parser in PARSERS:
         # MIME 用于准确识别，扩展名用于补充某些上传客户端缺失 MIME 的情况。
         if mime_type in parser.supported_mime_types or suffix in parser.supported_extensions:
+            if ocr_tessdata_dir is not None and isinstance(parser, PyMuPDFDocumentParser):
+                parser = PyMuPDFDocumentParser(ocr_tessdata_dir, ocr_languages)
             return parser.parse(data, filename)
-    raise DocumentParseError("only PDF and DOCX files are supported")
+    raise DocumentParseError("仅支持 PDF、DOCX、Markdown 和 TXT")

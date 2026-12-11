@@ -10,9 +10,10 @@ from typing import Any
 from uuid import uuid4
 
 from app.infrastructure.database import SQLiteDatabase, json_dumps, json_loads, utc_now
-from app.infrastructure.providers import EmbeddingProvider
+from app.infrastructure.providers import EmbeddingProvider, LLMProvider, Reranker
 from app.infrastructure.tasks import TaskContext
 from app.screening.models import ComparisonOperator
+from app.services.extraction_service import resolve_extracted_facts
 from app.services.review_service import review_runner
 
 
@@ -38,6 +39,10 @@ def _enqueue_review_for_match(
     document_id: str,
     owner_id: str | None,
     embedding_provider: EmbeddingProvider | None,
+    *,
+    llm_provider: LLMProvider | None,
+    reranker: Reranker | None,
+    rerank_candidates: int,
 ) -> tuple[str, str]:
     """Create one matched-document Review and Task atomically before dispatching it."""
 
@@ -62,7 +67,10 @@ def _enqueue_review_for_match(
     context.manager.start(
         task_id,
         review_payload,
-        review_runner(db, review_payload, embedding_provider),
+        review_runner(
+            db, review_payload, embedding_provider, llm_provider,
+            reranker=reranker, rerank_candidates=rerank_candidates,
+        ),
     )
     return review_id, task_id
 
@@ -71,6 +79,10 @@ def screen_runner(
     db: SQLiteDatabase,
     payload: dict[str, Any],
     embedding_provider: EmbeddingProvider | None,
+    *,
+    llm_provider: LLMProvider | None = None,
+    reranker: Reranker | None = None,
+    rerank_candidates: int = 20,
 ):
     """Build a durable screening runner from serializable task payload data."""
 
@@ -82,10 +94,12 @@ def screen_runner(
         context.update(15, "filter", "正在读取文档字段", "node.started")
         for document_id in document_ids:
             row = db.one(
-                "SELECT * FROM documents WHERE document_id=? AND owner_id IS ?",
+                "SELECT v.extracted_facts,v.extracted_text FROM documents d "
+                "JOIN document_versions v ON v.document_id=d.document_id AND v.version_id=d.latest_version_id "
+                "WHERE d.document_id=? AND d.owner_id IS ? AND v.status='indexed'",
                 (document_id, owner_id),
             )
-            facts = json_loads(row["extracted_facts"], {}) if row else {}
+            facts = resolve_extracted_facts(json_loads(row["extracted_facts"], {}), row["extracted_text"]) if row else {}
             matched_conditions: list[str] = []
             missing: list[str] = []
             for name in ("amount", "duration_days"):
@@ -127,6 +141,9 @@ def screen_runner(
                     item["document_id"],
                     owner_id,
                     embedding_provider,
+                    llm_provider=llm_provider,
+                    reranker=reranker,
+                    rerank_candidates=rerank_candidates,
                 )
                 item["review_id"] = review_id
                 item["review_task_id"] = review_task_id

@@ -121,6 +121,9 @@ class TaskState(SerializableModel):
     current_node: str | None = None
     status: WorkflowStatus = "queued"
     node_results: dict[str, NodeResult] = Field(default_factory=dict)
+    supplemental_evidence: list[EvidenceRef] = Field(default_factory=list)
+    previous_task_id: str | None = None
+    supplement_note: str | None = None
     evidence: list[EvidenceRef] = Field(default_factory=list)
     extracted_fields: list[ExtractedField] = Field(default_factory=list)
     risks: list[RiskFinding] = Field(default_factory=list)

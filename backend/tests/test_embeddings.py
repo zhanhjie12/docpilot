@@ -412,6 +412,9 @@ def test_chat_route_uses_configured_embedding_provider(
         db = application.state.database
         _seed_version(db)
         chunks = _chunks()
+        # 问答应当能把向量命中的块回放到文档版本保存的全文。
+        original = chunks[0].text.ljust(chunks[1].char_start) + chunks[1].text
+        db.run("UPDATE document_versions SET extracted_text=? WHERE version_id='ver_1'", (original,))
         DocumentRepository(db).replace_chunks_and_mark_indexed(
             "doc_1",
             "ver_1",

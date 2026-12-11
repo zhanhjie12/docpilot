@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
-INTENT_VERSION = "contract_review_intents_v1"
+INTENT_VERSION = "contract_review_intents_v2"
 
 
 @dataclass(frozen=True, slots=True)

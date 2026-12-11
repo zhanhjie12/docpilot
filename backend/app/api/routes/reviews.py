@@ -15,6 +15,8 @@ from app.agents.graph import build_default_graph
 from app.agents.supervisor import Supervisor
 from app.api.deps import (
     IdempotencyKey,
+    RerankCandidates,
+    RerankerDependency,
     get_database,
     get_embedding_provider,
     get_llm_provider,
@@ -22,10 +24,14 @@ from app.api.deps import (
     get_task_manager,
 )
 from app.core.exceptions import AppError
-from app.domain.schemas import CompareVersionsRequest, ReviewCreateRequest, ReviewDecisionRequest, ReviewUnresolvedRequest
+from app.domain.schemas import (
+    CompareVersionsRequest, ReviewCreateRequest, ReviewDecisionRequest,
+    ReviewSupplementRequest, ReviewUnresolvedRequest,
+)
 from app.infrastructure.database import SQLiteDatabase, json_dumps, json_loads, utc_now
 from app.infrastructure.providers import EmbeddingProvider, LLMProvider
 from app.infrastructure.tasks import TaskManager
+from app.rag.citations import citation_from_page
 from app.services.report_service import render_report
 from app.services.review_service import review_runner
 
@@ -252,6 +258,8 @@ async def create_review(
     embedding_provider: EmbeddingProvider | None = Depends(get_embedding_provider),
     llm_provider: LLMProvider = Depends(get_llm_provider),
     current_user: dict[str, object] | None = Depends(get_request_user),
+    reranker: RerankerDependency = None,
+    rerank_candidates: RerankCandidates = 20,
 ):
     """Create one Review and durable Task, with atomic idempotent replay.
 
@@ -381,7 +389,10 @@ async def create_review(
     tasks.start(
         task_id,
         task_payload,
-        review_runner(db, task_payload, embedding_provider, llm_provider),
+        review_runner(
+            db, task_payload, embedding_provider, llm_provider,
+            reranker=reranker, rerank_candidates=rerank_candidates,
+        ),
     )
     return response
 
@@ -399,6 +410,7 @@ async def get_review(
 @router.get("/{review_id}/workflow", summary="查询 Agent 节点与证据快照")
 async def get_review_workflow(
     review_id: str,
+    task_id: str | None = None,
     db: SQLiteDatabase = Depends(get_database),
     current_user: dict[str, object] | None = Depends(get_request_user),
 ):
@@ -407,12 +419,20 @@ async def get_review_workflow(
     owner_id = str(current_user["user_id"]) if current_user else None
     review = _review(db, review_id, owner_id)
     row = db.one(
-        "SELECT task_id,state,updated_at FROM agent_runs WHERE review_id=? ORDER BY updated_at DESC LIMIT 1",
-        (review_id,),
+        "SELECT t.task_id,a.state,COALESCE(a.updated_at,t.updated_at) AS updated_at FROM tasks t "
+        "LEFT JOIN agent_runs a ON a.task_id=t.task_id AND a.review_id=? "
+        "WHERE t.task_type='review' AND t.owner_id IS ? "
+        "AND (t.result_ref=? OR a.review_id IS NOT NULL OR json_extract(t.payload,'$.review_id')=?) "
+        "AND (? IS NULL OR t.task_id=?) "
+        "ORDER BY t.created_at DESC,t.task_id DESC LIMIT 1",
+        (review_id, owner_id, review_id, review_id, task_id, task_id),
     )
+    if task_id is not None and row is None:
+        raise AppError(code="TASK_NOT_FOUND", message="该任务不属于这次审阅", status_code=404)
     return {
         "review_id": review_id,
         "status": review["status"],
+        "version": review["version"],
         "task_id": row["task_id"] if row else None,
         "state": json_loads(row["state"], None) if row else None,
         "updated_at": row["updated_at"] if row else review["updated_at"],
@@ -541,6 +561,80 @@ def close_unresolved_review(
             raise AppError(code="TASK_NOT_READY", message="审阅任务尚未进入人工确认状态", status_code=409)
     return {"review_id": review_id, "status": "closed_unresolved",
             "resolution_note": payload.note.strip(), "version": payload.expected_version + 1}
+
+
+@router.post("/{review_id}/supplement", status_code=status.HTTP_202_ACCEPTED, summary="补充原文并重新核验")
+def supplement_review(
+    review_id: str,
+    payload: ReviewSupplementRequest,
+    db: SQLiteDatabase = Depends(get_database),
+    tasks: TaskManager = Depends(get_task_manager),
+    embedding_provider: EmbeddingProvider | None = Depends(get_embedding_provider),
+    llm_provider: LLMProvider = Depends(get_llm_provider),
+    current_user: dict[str, object] | None = Depends(get_request_user),
+    reranker: RerankerDependency = None,
+    rerank_candidates: RerankCandidates = 20,
+):
+    """核对原文后原子交接任务。旧节点快照和人工处理记录继续可追溯。"""
+
+    owner_id = str(current_user["user_id"]) if current_user else None
+    with db.transaction(immediate=True) as conn:
+        row = conn.execute(
+            "SELECT status,version,document_ids,version_ids FROM reviews WHERE review_id=? AND owner_id IS ?",
+            (review_id, owner_id),
+        ).fetchone()
+        if row is None:
+            raise AppError(code="REVIEW_NOT_FOUND", message="审阅不存在", status_code=404)
+        if row["status"] != "needs_review" or row["version"] != payload.expected_version:
+            raise AppError(code="REVIEW_CONFLICT", message="审阅状态已变化，请刷新后再提交", status_code=409)
+        previous = conn.execute(
+            "SELECT t.task_id,t.payload,a.state FROM tasks t JOIN agent_runs a ON a.task_id=t.task_id "
+            "WHERE t.result_ref=? AND t.task_type='review' AND t.owner_id IS ? "
+            "AND t.status='waiting_human' AND a.review_id=?",
+            (review_id, owner_id, review_id),
+        ).fetchone()
+        if previous is None or json_loads(previous["state"], {}).get("report") is not None:
+            raise AppError(code="SUPPLEMENT_REVIEW_NOT_PAUSED", message="请在证据待核验的审阅中提交补证", status_code=409)
+        document_ids = json_loads(row["document_ids"], [])
+        version_ids = json_loads(row["version_ids"], [])
+        source = conn.execute(
+            "SELECT v.*,d.latest_version_id FROM document_versions v JOIN documents d ON d.document_id=v.document_id "
+            "WHERE v.version_id=? AND d.owner_id IS ? AND v.status='indexed'",
+            (payload.version_id, owner_id),
+        ).fetchone()
+        if source is None or not (
+            source["version_id"] in version_ids
+            or (source["document_id"] in document_ids and source["version_id"] == source["latest_version_id"])
+        ):
+            raise AppError(code="SUPPLEMENT_SCOPE_INVALID", message="证据版本不在本次审阅范围内", status_code=404)
+        citation = citation_from_page(dict(source), payload.page, payload.quote.strip(), complete_clause=True)
+        if citation is None:
+            raise AppError(code="EVIDENCE_UNVERIFIED", message="无依据。摘录无法在指定页唯一定位，请核对页码或补全摘录", status_code=422)
+
+        prior_payload = json_loads(previous["payload"], {})
+        evidence = prior_payload.get("supplemental_evidence", [])
+        if len(evidence) >= 12:
+            raise AppError(code="SUPPLEMENT_LIMIT_REACHED", message="已达到本次审阅的补证上限", status_code=409)
+        if any(item["citation_id"] == citation.citation_id for item in evidence):
+            raise AppError(code="EVIDENCE_ALREADY_SUPPLIED", message="这段原文已加入审阅，请选择其他证据", status_code=409)
+        task_id = f"task_{uuid4().hex}"
+        task_payload = {
+            "review_id": review_id, "owner_id": owner_id, "document_ids": document_ids, "version_ids": version_ids,
+            "previous_task_id": previous["task_id"], "supplement_note": payload.note.strip(),
+            "supplemental_evidence": [*evidence, citation.model_dump()],
+        }
+        tasks.create_in_transaction(conn, task_id, _REVIEW_OPERATION, task_payload, owner_id)
+        tasks.close_unresolved_in_transaction(conn, review_id, owner_id, next_task_id=task_id)
+        conn.execute(
+            "UPDATE reviews SET status='queued',version=version+1,updated_at=? WHERE review_id=?",
+            (utc_now(), review_id),
+        )
+    tasks.start(
+        task_id, task_payload,
+        review_runner(db, task_payload, embedding_provider, llm_provider,
+                      reranker=reranker, rerank_candidates=rerank_candidates),
+    )
+    return {"review_id": review_id, "task_id": task_id, "status": "queued", "version": payload.expected_version + 1}
 
 
 @router.post("/{review_id}/compare", summary="比较审阅范围内的版本")

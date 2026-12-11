@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Literal, TypeAlias
 
 
+DocumentType: TypeAlias = Literal["contract", "tender", "bid", "policy", "research", "other"]
 BlockType: TypeAlias = Literal["heading", "paragraph", "table"]
 BoundingBox: TypeAlias = tuple[float, float, float, float]
 
@@ -56,6 +57,7 @@ class ParsedPage:
     title_candidates: list[str] = field(default_factory=list)
     width: float | None = None
     height: float | None = None
+    text_source: Literal["native", "ocr"] = "native"
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -66,6 +68,7 @@ class ParsedPage:
             "title_candidates": self.title_candidates,
             "width": self.width,
             "height": self.height,
+            "text_source": self.text_source,
         }
 
 
