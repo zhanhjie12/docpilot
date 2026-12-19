@@ -1,0 +1,1074 @@
+[
+  {
+    "case": "group",
+    "goal": "按类别分组，分别汇总「金额」。",
+    "model": "local",
+    "live": false,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": false,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 0.41,
+    "replans": 0,
+    "totals": [
+      [
+        "金额",
+        "设备",
+        "1051"
+      ],
+      [
+        "金额",
+        "人工",
+        "800"
+      ]
+    ],
+    "differences": [],
+    "docs": [
+      1
+    ],
+    "trace": [
+      [
+        "plan",
+        "本地计划 · T 统计表格"
+      ],
+      [
+        "decision",
+        "执行 T · statistics"
+      ],
+      [
+        "execute",
+        "T 2 列可统计"
+      ],
+      [
+        "reflect",
+        "T 本地校验通过"
+      ],
+      [
+        "verify",
+        "通过核验 1/1 项，获得 1 条原文记录、2 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": []
+  },
+  {
+    "case": "delta",
+    "goal": "比较三篇论文的研究方法和准确率，计算同一数据集上的百分点差值。",
+    "model": "local",
+    "live": false,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": false,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 0.24,
+    "replans": 0,
+    "totals": [],
+    "differences": [
+      {
+        "base": 0,
+        "target": 1,
+        "metric": "准确率",
+        "difference": "4.8",
+        "sample": "使用包含 1200 条样本的新闻数据集。"
+      }
+    ],
+    "docs": [
+      1,
+      2,
+      3
+    ],
+    "trace": [
+      [
+        "plan",
+        "本地计划 · C 对比文档、D 核算指标差值"
+      ],
+      [
+        "decision",
+        "执行 C · compare"
+      ],
+      [
+        "execute",
+        "C 7 个对比维度，保留来源及各维度缺项，计算由后续步骤负责"
+      ],
+      [
+        "reflect",
+        "C 本地校验通过"
+      ],
+      [
+        "decision",
+        "执行 D · delta"
+      ],
+      [
+        "execute",
+        "D 1 组描述性差值，已注明不可比文档"
+      ],
+      [
+        "reflect",
+        "D 本地校验通过"
+      ],
+      [
+        "verify",
+        "通过核验 2/2 项，获得 12 条原文记录、0 列统计、1 组指标差值。"
+      ]
+    ],
+    "requests": []
+  },
+  {
+    "case": "subset",
+    "goal": "只比较 A 和 C 的准确率差值。若口径不同，请明确说明无法计算。",
+    "model": "local",
+    "live": false,
+    "embedding": "local",
+    "passed": true,
+    "complete": false,
+    "plan_ok": false,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 0.22,
+    "replans": 0,
+    "totals": [],
+    "differences": [],
+    "docs": [
+      1,
+      3
+    ],
+    "trace": [
+      [
+        "plan",
+        "本地计划 · C 对比文档、D 核算指标差值"
+      ],
+      [
+        "decision",
+        "执行 C · compare"
+      ],
+      [
+        "execute",
+        "C 7 个对比维度，保留来源及各维度缺项，计算由后续步骤负责"
+      ],
+      [
+        "reflect",
+        "C 本地校验通过"
+      ],
+      [
+        "decision",
+        "执行 D · delta"
+      ],
+      [
+        "execute",
+        "D 0 组描述性差值，已注明不可比文档"
+      ],
+      [
+        "reflect",
+        "D 缺少同口径指标，无法计算差值"
+      ],
+      [
+        "verify",
+        "任务未全部完成。通过核验 1/2 项，获得 8 条原文记录、0 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": []
+  },
+  {
+    "case": "recover",
+    "goal": "请检索备用电池满电能维持多久的原文。",
+    "model": "local",
+    "live": false,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": false,
+    "fallback": false,
+    "injected": true,
+    "budget_interrupted": false,
+    "duration": 0.2,
+    "replans": 1,
+    "totals": [],
+    "differences": [],
+    "docs": [
+      1
+    ],
+    "trace": [
+      [
+        "plan",
+        "本地计划 · S 检索原文"
+      ],
+      [
+        "decision",
+        "执行 S · search"
+      ],
+      [
+        "execute",
+        "S 0 条引文 · 无匹配"
+      ],
+      [
+        "reflect",
+        "S 缺少可核验的原文"
+      ],
+      [
+        "replan",
+        "本地改写查询并补查 · S 请检索备用电池满电能维持多久的原文。"
+      ],
+      [
+        "decision",
+        "执行 S · lookup"
+      ],
+      [
+        "execute",
+        "S 词法补检得到 1 条原文"
+      ],
+      [
+        "reflect",
+        "S 本地校验通过"
+      ],
+      [
+        "verify",
+        "通过核验 1/1 项，获得 1 条原文记录、0 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": []
+  },
+  {
+    "case": "unknown",
+    "goal": "备用电池的保修期限是几年？原文未提及时请标明缺失。",
+    "model": "local",
+    "live": false,
+    "embedding": "local",
+    "passed": true,
+    "complete": false,
+    "plan_ok": false,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 0.17,
+    "replans": 0,
+    "totals": [],
+    "differences": [],
+    "docs": [],
+    "trace": [
+      [
+        "plan",
+        "本地计划 · S 检索原文"
+      ],
+      [
+        "decision",
+        "执行 S · search"
+      ],
+      [
+        "execute",
+        "S 1 条引文 · 首轮检索"
+      ],
+      [
+        "reflect",
+        "S 当前原文没有可核验的相关期限依据"
+      ],
+      [
+        "verify",
+        "任务未全部完成。没有通过核验的结果，请查看各任务的未完成原因。"
+      ]
+    ],
+    "requests": []
+  },
+  {
+    "case": "implicit",
+    "goal": "这份账单里「金额」这一栏加起来是多少钱？",
+    "model": "local",
+    "live": false,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": false,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 0.14,
+    "replans": 0,
+    "totals": [
+      [
+        "金额",
+        "",
+        "1851"
+      ]
+    ],
+    "differences": [],
+    "docs": [
+      1
+    ],
+    "trace": [
+      [
+        "plan",
+        "本地计划 · T 统计表格"
+      ],
+      [
+        "decision",
+        "执行 T · statistics"
+      ],
+      [
+        "execute",
+        "T 1 列可统计"
+      ],
+      [
+        "reflect",
+        "T 本地校验通过"
+      ],
+      [
+        "verify",
+        "通过核验 1/1 项，获得 1 条原文记录、1 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": []
+  },
+  {
+    "case": "multi",
+    "goal": "统计「金额」大于100元的合计，同时查找备用电池能供电多久的原文。",
+    "model": "local",
+    "live": false,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": false,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 0.19,
+    "replans": 0,
+    "totals": [
+      [
+        "金额",
+        "",
+        "1800.5"
+      ]
+    ],
+    "differences": [],
+    "docs": [
+      1,
+      2
+    ],
+    "trace": [
+      [
+        "plan",
+        "本地计划 · T 统计表格、S 检索原文"
+      ],
+      [
+        "decision",
+        "并行执行 T · statistics、S · search"
+      ],
+      [
+        "execute",
+        "T 1 列可统计 · S 2 条引文 · 首轮检索"
+      ],
+      [
+        "reflect",
+        "T 本地校验通过 · S 本地校验通过"
+      ],
+      [
+        "verify",
+        "通过核验 2/2 项，获得 3 条原文记录、1 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": []
+  },
+  {
+    "case": "range",
+    "goal": "统计「金额」不高于100元的记录，求合计。",
+    "model": "local",
+    "live": false,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": false,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 0.15,
+    "replans": 0,
+    "totals": [
+      [
+        "金额",
+        "",
+        "50.5"
+      ]
+    ],
+    "differences": [],
+    "docs": [
+      1
+    ],
+    "trace": [
+      [
+        "plan",
+        "本地计划 · T 统计表格"
+      ],
+      [
+        "decision",
+        "执行 T · statistics"
+      ],
+      [
+        "execute",
+        "T 1 列可统计"
+      ],
+      [
+        "reflect",
+        "T 本地校验通过"
+      ],
+      [
+        "verify",
+        "通过核验 1/1 项，获得 1 条原文记录、1 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": []
+  },
+  {
+    "case": "group",
+    "goal": "按类别分组，分别汇总「金额」。",
+    "model": "gpt-6.1-sol",
+    "live": true,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": true,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 9.67,
+    "replans": 0,
+    "totals": [
+      [
+        "金额",
+        "设备",
+        "1051"
+      ],
+      [
+        "金额",
+        "人工",
+        "800"
+      ]
+    ],
+    "differences": [],
+    "docs": [
+      1
+    ],
+    "trace": [
+      [
+        "plan",
+        "模型计划 · sum_by_category 统计表格"
+      ],
+      [
+        "decision",
+        "执行 sum_by_category · statistics"
+      ],
+      [
+        "execute",
+        "sum_by_category 2 列可统计"
+      ],
+      [
+        "reflect",
+        "sum_by_category 已按文档1的「类别」分组汇总「金额」，设备1000.50+50.50=1051，人工800，均与原文及统计结果一致。"
+      ],
+      [
+        "verify",
+        "通过核验 1/1 项，获得 1 条原文记录、2 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": [
+      {
+        "tools": [
+          "submit_plan"
+        ],
+        "seconds": 3.69,
+        "tokens": 893
+      },
+      {
+        "tools": [
+          "statistics"
+        ],
+        "seconds": 2.11,
+        "tokens": 435
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 3.73,
+        "tokens": 1399
+      }
+    ]
+  },
+  {
+    "case": "delta",
+    "goal": "比较三篇论文的研究方法和准确率，计算同一数据集上的百分点差值。",
+    "model": "gpt-6.1-sol",
+    "live": true,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": true,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 15.94,
+    "replans": 0,
+    "totals": [],
+    "differences": [
+      {
+        "base": 0,
+        "target": 1,
+        "metric": "准确率",
+        "difference": "4.8",
+        "sample": "使用包含 1200 条样本的新闻数据集。"
+      }
+    ],
+    "docs": [
+      1,
+      2,
+      3
+    ],
+    "trace": [
+      [
+        "plan",
+        "模型计划 · compare_papers 对比文档、accuracy_delta 核算指标差值"
+      ],
+      [
+        "decision",
+        "执行 compare_papers · compare"
+      ],
+      [
+        "execute",
+        "compare_papers 7 个对比维度，保留来源及各维度缺项，计算由后续步骤负责"
+      ],
+      [
+        "reflect",
+        "compare_papers 已提供三篇论文的方法、数据集和结果原文；论文1、2报告准确率86.4%、91.2%，论文3仅报告召回率，保留准确率可比子集即可。差值由后续delta步骤处理。"
+      ],
+      [
+        "decision",
+        "执行 accuracy_delta · delta"
+      ],
+      [
+        "execute",
+        "accuracy_delta 1 组描述性差值，已注明不可比文档"
+      ],
+      [
+        "reflect",
+        "accuracy_delta 论文2相对论文1的准确率差值为91.2%−86.4%=4.8个百分点，方向与算术正确；已限定为同数据集描述、同名指标的描述性比较，并说明论文3无法计算，未夸大实验可比性。"
+      ],
+      [
+        "verify",
+        "通过核验 2/2 项，获得 12 条原文记录、0 列统计、1 组指标差值。"
+      ]
+    ],
+    "requests": [
+      {
+        "tools": [
+          "submit_plan"
+        ],
+        "seconds": 4.42,
+        "tokens": 1024
+      },
+      {
+        "tools": [
+          "compare"
+        ],
+        "seconds": 1.97,
+        "tokens": 481
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 2.98,
+        "tokens": 1653
+      },
+      {
+        "tools": [
+          "delta"
+        ],
+        "seconds": 1.92,
+        "tokens": 1532
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 4.43,
+        "tokens": 1867
+      }
+    ]
+  },
+  {
+    "case": "subset",
+    "goal": "只比较 A 和 C 的准确率差值。若口径不同，请明确说明无法计算。",
+    "model": "gpt-6.1-sol",
+    "live": true,
+    "embedding": "local",
+    "passed": true,
+    "complete": false,
+    "plan_ok": true,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 14.62,
+    "replans": 0,
+    "totals": [],
+    "differences": [],
+    "docs": [
+      1,
+      3
+    ],
+    "trace": [
+      [
+        "plan",
+        "模型计划 · compare_accuracy 对比文档、accuracy_delta 核算指标差值"
+      ],
+      [
+        "decision",
+        "执行 compare_accuracy · compare"
+      ],
+      [
+        "execute",
+        "compare_accuracy 7 个对比维度，保留来源及各维度缺项，计算由后续步骤负责"
+      ],
+      [
+        "reflect",
+        "compare_accuracy 已提供A准确率86.4%及新闻数据集口径，C原文仅报告召回率94.0%及法律咨询数据集口径；取证满足本步骤要求，缺少同名指标及口径差异交由后续delta说明。"
+      ],
+      [
+        "decision",
+        "执行 accuracy_delta · delta"
+      ],
+      [
+        "execute",
+        "accuracy_delta 0 组描述性差值，已注明不可比文档"
+      ],
+      [
+        "reflect",
+        "accuracy_delta 缺少同口径指标，无法计算差值"
+      ],
+      [
+        "verify",
+        "任务未全部完成。通过核验 1/2 项，获得 8 条原文记录、0 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": [
+      {
+        "tools": [
+          "submit_plan"
+        ],
+        "seconds": 4.02,
+        "tokens": 987
+      },
+      {
+        "tools": [
+          "compare"
+        ],
+        "seconds": 2.12,
+        "tokens": 442
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 3.53,
+        "tokens": 1533
+      },
+      {
+        "tools": [
+          "delta"
+        ],
+        "seconds": 2.12,
+        "tokens": 1347
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 2.64,
+        "tokens": 1674
+      }
+    ]
+  },
+  {
+    "case": "recover",
+    "goal": "请检索备用电池满电能维持多久的原文。",
+    "model": "gpt-6.1-sol",
+    "live": true,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": true,
+    "fallback": false,
+    "injected": true,
+    "budget_interrupted": false,
+    "duration": 22.58,
+    "replans": 1,
+    "totals": [],
+    "differences": [],
+    "docs": [
+      1
+    ],
+    "trace": [
+      [
+        "plan",
+        "模型计划 · battery_duration 检索原文"
+      ],
+      [
+        "decision",
+        "执行 battery_duration · search"
+      ],
+      [
+        "execute",
+        "battery_duration 0 条引文 · 无匹配"
+      ],
+      [
+        "reflect",
+        "battery_duration 缺少可核验的原文 · 本次检索无匹配且缺少可核验原文，尚未穷尽检索；需调整关键词补检备用电池供电时长及适用条件。"
+      ],
+      [
+        "replan",
+        "模型修订计划，保留已通过的结果 · battery_duration 检索备用电池、后备电池、蓄电池、备电、备用电源、充满电、充足电、满充相关段落中关于维持、持续、工作、供电、待机、续航及小时、分钟"
+      ],
+      [
+        "decision",
+        "执行 battery_duration · lookup"
+      ],
+      [
+        "execute",
+        "battery_duration 词法补检得到 1 条原文"
+      ],
+      [
+        "reflect",
+        "battery_duration 已提供文档1原文，明确备用电池满电条件下可维持供电37分钟，并保留相邻的主电源电压24伏说明。"
+      ],
+      [
+        "verify",
+        "通过核验 1/1 项，获得 1 条原文记录、0 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": [
+      {
+        "tools": [
+          "submit_plan"
+        ],
+        "seconds": 3.83,
+        "tokens": 899
+      },
+      {
+        "tools": [
+          "search"
+        ],
+        "seconds": 2.6,
+        "tokens": 556
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 2.75,
+        "tokens": 1044
+      },
+      {
+        "tools": [
+          "revise_plan"
+        ],
+        "seconds": 4.14,
+        "tokens": 1379
+      },
+      {
+        "tools": [
+          "lookup"
+        ],
+        "seconds": 6.29,
+        "tokens": 729
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 2.8,
+        "tokens": 1149
+      }
+    ]
+  },
+  {
+    "case": "unknown",
+    "goal": "备用电池的保修期限是几年？原文未提及时请标明缺失。",
+    "model": "gpt-6.1-sol",
+    "live": true,
+    "embedding": "local",
+    "passed": true,
+    "complete": false,
+    "plan_ok": true,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 9.5,
+    "replans": 0,
+    "totals": [],
+    "differences": [],
+    "docs": [],
+    "trace": [
+      [
+        "plan",
+        "模型计划 · battery_warranty 检索原文"
+      ],
+      [
+        "decision",
+        "执行 battery_warranty · search"
+      ],
+      [
+        "execute",
+        "battery_warranty 1 条引文 · 首轮检索"
+      ],
+      [
+        "reflect",
+        "battery_warranty 当前原文没有可核验的相关期限依据 · 引文仅说明满电供电37分钟，并非保修期限；首轮检索不足以确认原文未提及，需补查保修、质保或保固条款后明确年限或标明缺失。"
+      ],
+      [
+        "verify",
+        "任务未全部完成。没有通过核验的结果，请查看各任务的未完成原因。"
+      ]
+    ],
+    "requests": [
+      {
+        "tools": [
+          "submit_plan"
+        ],
+        "seconds": 3.18,
+        "tokens": 923
+      },
+      {
+        "tools": [
+          "search"
+        ],
+        "seconds": 3.33,
+        "tokens": 594
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 2.84,
+        "tokens": 1142
+      }
+    ]
+  },
+  {
+    "case": "implicit",
+    "goal": "这份账单里「金额」这一栏加起来是多少钱？",
+    "model": "gpt-6.1-sol",
+    "live": true,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": true,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 7.55,
+    "replans": 0,
+    "totals": [
+      [
+        "金额",
+        "",
+        "1851"
+      ]
+    ],
+    "differences": [],
+    "docs": [
+      1
+    ],
+    "trace": [
+      [
+        "plan",
+        "模型计划 · sum_amount 统计表格"
+      ],
+      [
+        "decision",
+        "执行 sum_amount · statistics"
+      ],
+      [
+        "execute",
+        "sum_amount 1 列可统计"
+      ],
+      [
+        "reflect",
+        "sum_amount 已统计文档1目标表「金额」栏全部3项，1000.50+50.50+800=1851，与结果一致。"
+      ],
+      [
+        "verify",
+        "通过核验 1/1 项，获得 1 条原文记录、1 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": [
+      {
+        "tools": [
+          "submit_plan"
+        ],
+        "seconds": 2.57,
+        "tokens": 875
+      },
+      {
+        "tools": [
+          "statistics"
+        ],
+        "seconds": 2.4,
+        "tokens": 416
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 2.44,
+        "tokens": 1163
+      }
+    ]
+  },
+  {
+    "case": "multi",
+    "goal": "统计「金额」大于100元的合计，同时查找备用电池能供电多久的原文。",
+    "model": "gpt-6.1-sol",
+    "live": true,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": true,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 10.02,
+    "replans": 0,
+    "totals": [
+      [
+        "金额",
+        "",
+        "1800.5"
+      ]
+    ],
+    "differences": [],
+    "docs": [
+      1,
+      2
+    ],
+    "trace": [
+      [
+        "plan",
+        "模型计划 · sum_amount 统计表格、battery_duration 检索原文"
+      ],
+      [
+        "decision",
+        "并行执行 sum_amount · statistics、battery_duration · search"
+      ],
+      [
+        "execute",
+        "sum_amount 1 列可统计 · battery_duration 2 条引文 · 首轮检索"
+      ],
+      [
+        "reflect",
+        "sum_amount 文档1金额单位为元，筛选金额>100的1000.50和800，共2条，合计1800.50，统计正确。 · battery_duration 文档2原文明确“备用电池在满电条件下可维持供电37分钟”，已保留供电时长及满电条件。"
+      ],
+      [
+        "verify",
+        "通过核验 2/2 项，获得 3 条原文记录、1 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": [
+      {
+        "tools": [
+          "submit_plan"
+        ],
+        "seconds": 3.7,
+        "tokens": 1018
+      },
+      {
+        "tools": [
+          "statistics",
+          "search"
+        ],
+        "seconds": 2.62,
+        "tokens": 822
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 3.53,
+        "tokens": 1654
+      }
+    ]
+  },
+  {
+    "case": "range",
+    "goal": "统计「金额」不高于100元的记录，求合计。",
+    "model": "gpt-6.1-sol",
+    "live": true,
+    "embedding": "local",
+    "passed": true,
+    "complete": true,
+    "plan_ok": true,
+    "fallback": false,
+    "injected": false,
+    "budget_interrupted": false,
+    "duration": 8.7,
+    "replans": 0,
+    "totals": [
+      [
+        "金额",
+        "",
+        "50.5"
+      ]
+    ],
+    "differences": [],
+    "docs": [
+      1
+    ],
+    "trace": [
+      [
+        "plan",
+        "模型计划 · sum_amount 统计表格"
+      ],
+      [
+        "decision",
+        "执行 sum_amount · statistics"
+      ],
+      [
+        "execute",
+        "sum_amount 1 列可统计"
+      ],
+      [
+        "reflect",
+        "sum_amount 原文金额仅50.50符合不高于100元，统计筛选条件正确，符合记录1条、合计50.5元均与原文一致。"
+      ],
+      [
+        "verify",
+        "通过核验 1/1 项，获得 1 条原文记录、1 列统计、0 组指标差值。"
+      ]
+    ],
+    "requests": [
+      {
+        "tools": [
+          "submit_plan"
+        ],
+        "seconds": 3.46,
+        "tokens": 919
+      },
+      {
+        "tools": [
+          "statistics"
+        ],
+        "seconds": 2.13,
+        "tokens": 458
+      },
+      {
+        "tools": [
+          "evaluate"
+        ],
+        "seconds": 2.93,
+        "tokens": 1217
+      }
+    ]
+  }
+]

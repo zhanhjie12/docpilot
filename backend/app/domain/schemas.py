@@ -106,6 +106,11 @@ class PaperComparisonRequest(RequestModel):
     question: NonBlankString | None = Field(default=None, max_length=500)
 
 
+class MultiDocumentComparisonRequest(PaperComparisonRequest):
+    profile: Literal["auto", "research", "contract", "general"] = "auto"
+    use_model: bool = Field(default=False, strict=True)
+
+
 class DocumentCheckScope(RequestModel):
     """核对的两侧始终指向具体版本。"""
 

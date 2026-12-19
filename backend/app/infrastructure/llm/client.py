@@ -63,6 +63,10 @@ class OpenAICompatibleLLMProvider:
     def generate(self, prompt: str, *, response_schema: dict) -> str:
         """Return JSON text after checking transport and response envelope."""
 
+        return self.generate_with_usage(prompt, response_schema=response_schema)[0]
+
+    def generate_with_usage(self, prompt: str, *, response_schema: dict) -> tuple[str, int]:
+        """Keep per-call accounting local to the run, including nested QA workers."""
         if self.wire_api == "responses":
             # 兼容只支持普通文本的中转站，仍由应用层验证输出 Schema。
             instructions = EVIDENCE_INSTRUCTIONS
@@ -86,6 +90,22 @@ class OpenAICompatibleLLMProvider:
                     {"role": "user", "content": prompt},
                 ],
             }
+        payload = self._post(path, request_body)
+        try:
+            content = (
+                _responses_text(payload)
+                if self.wire_api == "responses"
+                else payload["choices"][0]["message"]["content"]
+            )
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("empty response")
+            usage = payload.get("usage")
+            tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
+            return content, tokens if type(tokens) is int and tokens >= 0 else 0
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+            raise LLMProviderError("LLM_INVALID_RESPONSE") from exc
+
+    def _post(self, path: str, request_body: dict) -> dict:
         try:
             response = self.client.post(
                 path,
@@ -106,15 +126,42 @@ class OpenAICompatibleLLMProvider:
             payload: Any = response.json()
             if not isinstance(payload, dict):
                 raise ValueError("invalid response envelope")
-            content = (
-                _responses_text(payload)
-                if self.wire_api == "responses"
-                else payload["choices"][0]["message"]["content"]
-            )
-            if not isinstance(content, str) or not content.strip():
-                raise ValueError("empty response")
-            return content
-        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            return payload
+        except (ValueError, TypeError) as exc:
+            raise LLMProviderError("LLM_INVALID_RESPONSE") from exc
+
+    def call_tools(self, instructions: str, goal: str, history: list[dict], specs: list[dict]) -> dict:
+        """Use native function calls on both wires. Only tool calls leave this adapter."""
+        responses = self.wire_api == "responses"
+        body = {"model": self.model, "stream": False, "tool_choice": "required"}
+        if responses:
+            body.update(instructions=instructions, store=False,
+                        input=[{"role": "user", "content": goal}, *history],
+                        tools=[{"type": "function", **spec} for spec in specs])
+            data = self._post("responses", body)
+        else:
+            body.update(messages=[{"role": "system", "content": instructions},
+                                  {"role": "user", "content": goal}, *history],
+                        tools=[{"type": "function", "function": spec} for spec in specs])
+            data = self._post("chat/completions", body)
+        try:
+            if data.get("error") or data.get("status") not in (None, "completed"):
+                raise ValueError()
+            if responses:
+                items = [x for x in data["output"] if x["type"] == "function_call"]
+                calls = [(x["call_id"], x["name"], x["arguments"]) for x in items]
+            else:
+                items = data["choices"][0]["message"]["tool_calls"]
+                calls = [(x["id"], x["function"]["name"], x["function"]["arguments"]) for x in items]
+            if not 1 <= len(calls) <= 5 or any(
+                not isinstance(v, str) or not 0 < len(v) <= bound for c in calls
+                for v, bound in zip(c, (128, 64, 16384))
+            ) or len({c[0] for c in calls}) != len(calls):
+                raise ValueError()
+            usage = data.get("usage") or {}
+            return {"calls": [{"id": i, "name": n, "arguments": a} for i, n, a in calls],
+                    "responses": responses, "tokens": int(usage.get("total_tokens") or 0)}
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError) as exc:
             raise LLMProviderError("LLM_INVALID_RESPONSE") from exc
 
     def close(self) -> None:

@@ -278,6 +278,16 @@ class SQLiteDatabase:
                     created_at TEXT NOT NULL,
                     PRIMARY KEY(check_id, version)
                 );
+                CREATE TABLE IF NOT EXISTS assistant_runs (
+                    run_id TEXT PRIMARY KEY,
+                    owner_id TEXT,
+                    request TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    result TEXT,
+                    status TEXT NOT NULL,
+                    lease TEXT,
+                    updated REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS chat_sessions (
                     session_id TEXT PRIMARY KEY,
                     owner_id TEXT,
@@ -326,6 +336,7 @@ class SQLiteDatabase:
                             ("resolved_at", "TEXT")),
                 "findings": (("playbook_id", "TEXT NOT NULL DEFAULT 'legacy'"),),
                 "chat_sessions": (("owner_id", "TEXT"),),
+                "chat_messages": (("agent_trace", "TEXT NOT NULL DEFAULT '{}'"),),
                 # ``request_hash`` remains nullable so records written by older
                 # upload and screening endpoints stay readable during a rolling
                 # upgrade. New Review records always populate the column.

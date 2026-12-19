@@ -97,7 +97,14 @@ export interface FindingDecision {
 }
 export type ReportFormat = "json" | "markdown" | "csv";
 export interface ChatSession { session_id: string; document_ids: string[]; version_ids: string[]; }
+export interface QuestionTrace {
+  outcome: "answered" | "insufficient_evidence";
+  steps: { node: "search" | "rewrite" | "neighbors" | "check" | "plan" | "answer" | "recall" | "parts" | "coverage" | "refill"; detail: string; ms: number }[];
+  tool_calls: number;
+  elapsed_ms: number;
+}
 export interface ChatAnswer {
+  agent_trace?: QuestionTrace;
   answer: string | null; status: "answered" | "insufficient_evidence"; needs_confirmation: boolean;
   evidence_status: "supported" | "related_insufficient" | "not_found"; reason?: string; citations: Citation[];
   answer_source?: "llm" | "rules" | null;
@@ -130,4 +137,43 @@ export interface DocumentCheck extends DocumentCheckListItem {
   mode: DocumentCheckMode; reason: string; version: number; rule_version: string;
   left: DocumentCheckSide; right: DocumentCheckSide;
   decisions: Array<{ version: number; decision: DocumentCheckAction; note: string; created_at: string }>;
+}
+
+export type ComparisonProfile = "auto" | "research" | "contract" | "general";
+export interface DocumentComparison {
+  profile: Exclude<ComparisonProfile, "auto">;
+  question: string;
+  elapsed_ms: number;
+  model_status: "off" | "not_configured" | "no_evidence" | "unavailable" | "unverified" | "used";
+  documents: Array<{
+    title: string; index: number; document_id: string; version_id: string;
+    warning: string | null; tools: string[]; elapsed_ms: number;
+    evidence: Record<string, Citation | null>;
+  }>;
+  rows: Array<{
+    key: string; label: string; kind: "identical" | "different" | "same_amount" | "different_amount" | "insufficient";
+    summary: string; missing: number[]; groups: number[][]; highlights: Record<number, string>;
+  }>;
+  notes: Array<{ dimension: string; summary: string; refs: number[] }>;
+}
+
+export interface AssistantTask {
+  id: string; objective: string; tool: string; depends_on: string[]; documents: number[];
+  attempts: number; status: "pending" | "running" | "retry" | "done" | "blocked"; reason: string;
+}
+export interface AssistantStep { node: string; detail: string; ms: number; tasks?: AssistantTask[] }
+export interface AssistantReport {
+  supervisor?: {route: "qa" | "task" | "hybrid" | "blocked"; origin: string; question: string; task: string};
+  question_result?: {question: string; supported: boolean; reason: string; model_status?: string | null;
+    trace: QuestionTrace; candidates: Array<{document: number; label: string; citation: Citation}>};
+  tasks?: AssistantTask[]; complete?: boolean; replans?: number;
+  documents: Array<{title: string; version_id: string}>;
+  goal: string; summary: string; warnings: string[]; calls: number; rounds: number; tokens: number;
+  trace: AssistantStep[];
+  evidence: Array<{document: number; label: string; citation: Citation}>;
+  rows: Array<{key: string; label: string; summary: string; missing: number[]}>;
+  stats: Array<{document: number; table: number; column: string; count: number; empty: number; where: string[];
+    group_by?: string; group?: string; operator?: string; threshold?: string; threshold_unit?: string;
+    unit: string; mean: string; total: string|null; min: string; max: string; source: string}>;
+  changes: Array<{base: number; target: number; metric: string; difference: string; sample: string}>;
 }

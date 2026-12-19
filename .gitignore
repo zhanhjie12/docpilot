@@ -31,3 +31,4 @@ evals/raw/zh_procurement/**
 evals/processed/acord_v1/**
 !evals/processed/acord_v1/.gitkeep
 evals/processed/zh_procurement_e2e_v1/**
+evals/raw/rgb/

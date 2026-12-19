@@ -134,7 +134,7 @@ def answer_contract_amount(
             continue
         amounts = contract_amount_evidence(page_text)
         if amounts is None:
-            return _insufficient_answer(sources, "合同总价存在冲突或依赖尚未确认的条款。")
+            return _insufficient_answer(sources, "合同总价存在冲突或依赖尚未确认的条款。", ambiguous=True)
         for amount in amounts:
             values.add(amount.value)
             start, end = offset + amount.start, offset + amount.end
@@ -159,7 +159,7 @@ def answer_contract_amount(
                         "quote": quote,
                     }))
     if len(values) > 1:
-        return _insufficient_answer(sources, "同一合同版本存在不同的总价，无法确认适用金额。")
+        return _insufficient_answer(sources, "同一合同版本存在不同的总价，无法确认适用金额。", ambiguous=True)
     if evidence:
         _, citation = min(evidence, key=lambda item: item[0])
         return _quoted_answer(citation["quote"], citation)
@@ -187,7 +187,7 @@ def answer_from_evidence(question: str, citations: list[dict], *, reason: str | 
 
     if len(matches) > 1:
         reason = "原文候选存在不同表述，无法确认哪条适用。"
-    return _insufficient_answer(citations, reason)
+    return _insufficient_answer(citations, reason, ambiguous=len(matches) > 1)
 
 
 def _clause_rule(question: str) -> re.Pattern[str] | None:
@@ -257,13 +257,14 @@ def _quoted_answer(quote: str, citation: dict) -> dict:
     }
 
 
-def _insufficient_answer(citations: list[dict], reason: str | None = None) -> dict:
+def _insufficient_answer(citations: list[dict], reason: str | None = None, *, ambiguous: bool = False) -> dict:
     """保留证据不足时的状态和候选引用。"""
 
     if reason is None:
         reason = "找到候选条款，当前证据无法支持答案。" if citations else "在当前文档范围内未找到相关证据。"
     return {
         "status": "insufficient_evidence",
+        **({"reason_code": "ambiguous_terms"} if ambiguous else {}),
         "evidence_status": "related_insufficient" if citations else "not_found",
         "answer": None,
         "answer_type": None,

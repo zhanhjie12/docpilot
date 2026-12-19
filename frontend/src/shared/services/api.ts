@@ -1,8 +1,8 @@
 import type { AgentWorkflow, ChatAnswer, ChatSession, Document, DocumentType, Finding, FindingDecision, PolicyAnswer, ReportFormat, ReviewSupplement, ScreeningResult, TaskSummary, TenderCheckResult, TenderRequirementResult } from "../../types";
-import type { Citation, DocumentAnalysis, DocumentCheck, DocumentCheckAction, DocumentCheckInput, DocumentCheckListItem, DocumentCheckScope, DocumentVersion, ModelPaperBrief, PaperComparison } from "../../types";
+import type { Citation, ComparisonProfile, DocumentComparison, DocumentAnalysis, DocumentCheck, DocumentCheckAction, DocumentCheckInput, DocumentCheckListItem, DocumentCheckScope, DocumentVersion, ModelPaperBrief, PaperComparison } from "../../types";
 
 // API_BASE 指向 FastAPI 的版本化前缀；API_ROOT 用于访问不带 /api/v1 的就绪探针。
-const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "http://localhost:8000/api/v1";
+export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "http://localhost:8000/api/v1";
 const API_ROOT = API_BASE.replace(/\/api\/v1\/?$/, "");
 
 export class ApiError extends Error {
@@ -55,6 +55,14 @@ export async function getModelPaperBrief(documentId: string, versionId: string, 
 
 export async function runDocumentModelAnalysis(documentId: string, versionId: string): Promise<DocumentAnalysis> {
   return request(`${documentVersionPath(documentId, versionId)}/analysis`, { method: "POST" });
+}
+
+export function compareDocuments(versionIds: string[], profile: ComparisonProfile, question: string,
+  useModel: boolean, signal: AbortSignal): Promise<DocumentComparison> {
+  return request("/research/compare-agent", {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal,
+    body: JSON.stringify({ version_ids: versionIds, profile, question: question || undefined, use_model: useModel }),
+  });
 }
 
 export async function comparePapers(versionIds: string[], question?: string, signal?: AbortSignal): Promise<PaperComparison> {

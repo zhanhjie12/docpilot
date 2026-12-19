@@ -1,9 +1,11 @@
 // 页面容器负责把上传、任务轮询、筛选、审阅和证据问答串成一条工作流。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { QuestionSteps } from "./shared/components/QuestionSteps";
 import type { AgentWorkflow, ChatAnswer, Citation, Document, DocumentType, Finding, ReportFormat, ScreeningResult, TaskSummary } from "./types";
 import { DocumentWorkspace } from "./features/documents/pages/DocumentWorkspace";
 import { BusinessAnalysisPanel } from "./features/documents/components/BusinessAnalysisPanel";
 import { DocumentCheckPanel } from "./features/documents/components/DocumentCheckPanel";
+import { TaskAssistant } from "./features/documents/components/TaskAssistant";
 import { PaperComparisonPanel } from "./features/documents/components/PaperComparisonPanel";
 import { DocumentAnalysisPanel } from "./features/documents/components/DocumentAnalysisPanel";
 import type { UploadedDocument } from "./features/documents/components/DocumentUploader";
@@ -43,12 +45,13 @@ const documentStatus: Record<Document["status"], string> = {
 const riskLabel: Record<string, string> = { high: "高风险", medium: "中风险", low: "低风险" };
 const screeningFieldLabel: Record<string, string> = { amount: "合同金额", duration_days: "合同期限", risk: "风险等级" };
 type HealthState = "checking" | "connected" | "disconnected";
-type WorkspaceTool = "analysis" | "ask" | "check" | "review" | "screen" | "policy" | "tender" | "paper-compare";
+type WorkspaceTool = "analysis" | "ask" | "check" | "review" | "screen" | "policy" | "tender" | "paper-compare" | "assistant";
 type EvidenceSelection = { items: Citation[]; activeId: string | null; open: boolean };
 const workspaceTools: { id: WorkspaceTool; title: string; types?: DocumentType[] }[] = [
   { id: "analysis", title: "文档分析" },
+  { id: "assistant", title: "智能助手" },
   { id: "ask", title: "证据问答" },
-  { id: "paper-compare", title: "多文献对照" },
+  { id: "paper-compare", title: "多文档对比" },
   { id: "check", title: "跨文档核对" },
   { id: "review", title: "风险审阅", types: ["contract"] },
   { id: "screen", title: "合同筛选", types: ["contract"] },
@@ -118,8 +121,7 @@ export default function App() {
   const ocrPages = selected?.latest_version?.parsed_content?.pages?.filter((page) => page.text_source === "ocr") ?? [];
   const currentScreenDocumentIds = screenDocumentIds.length ? screenDocumentIds : selected ? [selected.document_id] : [];
   const isResearch = selected?.document_type === "research" || selected?.archive?.category === "research";
-  const tools = workspaceTools.filter((tool) => selected && (!tool.types || tool.types.includes(selected.document_type))
-    && (tool.id !== "paper-compare" || isResearch));
+  const tools = workspaceTools.filter((tool) => selected && (!tool.types || tool.types.includes(selected.document_type)));
   const visibleTool = tools.some((tool) => tool.id === activeTool) ? activeTool : "analysis";
 
   const refresh = useCallback(async (preferredId?: string) => {
@@ -463,14 +465,25 @@ export default function App() {
     if (items.length) setEvidence({ items, activeId, open: true });
   }
 
-  async function ask() {
+  async function ask(prompt = question) {
     // 问答接口返回可追溯引用，页面同时保存答案和引用列表。
-    if (!selected || selected.status !== "indexed" || busy || !question.trim()) return;
+    if (!selected || selected.status !== "indexed" || busy || !prompt.trim()) return;
     const epoch = viewEpoch.current;
     setBusy(true); setError("");
     try {
-      const session = await createChatSession(selected.document_id);
-      const result = await askQuestion(session.session_id, selected.document_id, question.trim());
+      // Cache only a session handle. A new version never inherits an older answer.
+      const key = `docpilot.chat.${selected.document_id}.${selected.latest_version_id}`;
+      let id: string | null = null;
+      try { id = sessionStorage.getItem(key); } catch { /* Storage may be unavailable. */ }
+      const submit = async (sessionId: string | null) => {
+        const current = sessionId || (await createChatSession(selected.document_id)).session_id;
+        try { sessionStorage.setItem(key, current); } catch { /* Keep single-turn chat working. */ }
+        return askQuestion(current, selected.document_id, prompt.trim());
+      };
+      const result = await submit(id).catch((err: unknown) => {
+        if (id && err instanceof ApiError && err.code === "SESSION_NOT_FOUND") return submit(null);
+        throw err;
+      });
       if (epoch === viewEpoch.current) {
         setAnswer(result);
         setEvidence((current) => current?.open ? current : (result.citations.length ? {
@@ -574,11 +587,14 @@ export default function App() {
                   <input aria-label="文档问题" placeholder="例如：付款条件是什么？" value={question} onChange={(event) => setQuestion(event.target.value)} />
                   <button type="submit" disabled={busy || selected.status !== "indexed" || !question.trim()}>{busy ? "正在分析…" : "提问"}</button>
                 </form>
+                <button className="secondary-action qa-recall" type="button" disabled={busy || selected.status !== "indexed"}
+                  onClick={() => void ask("上一条的依据是什么？")}>回看上次回答的原文</button>
                 {answer && <div className="answer">
                   {answer.answer_source === "llm" && <strong>AI 证据回答</strong>}
                   <p role="status">{answer.answer ?? answer.reason ?? "无依据。当前证据不足以回答这个问题。"}</p>
                   {answer.model_status === "unavailable" && <small>模型暂不可用，已返回规则核验结果。</small>}
                   {answer.model_status === "unverified" && <small>模型摘录未通过原文核验，已返回规则核验结果。</small>}
+                  {answer.agent_trace && <QuestionSteps trace={answer.agent_trace} />}
                   {answer.citations.length > 0 && <button type="button" className="secondary-action" aria-haspopup="dialog"
                     onClick={() => showEvidence(answer.citations)}>查看 {answer.citations.length} 条原文证据</button>}
                 </div>}
@@ -586,6 +602,8 @@ export default function App() {
               <div id="tool-check" hidden={visibleTool !== "check"}>
                 <DocumentCheckPanel key={selected.document_id} documents={documents} selected={selected} onShowEvidence={showEvidence} />
               </div>
+              {visibleTool === "assistant" && <TaskAssistant key={selected.latest_version_id}
+                documents={documents} current={selected} />}
               {visibleTool === "paper-compare" && <PaperComparisonPanel key={selected.document_id}
                 documents={documents} currentId={selected.document_id} />}
               {(selected.document_type === "policy" || selected.document_type === "tender" || selected.document_type === "bid") &&

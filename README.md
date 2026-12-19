@@ -1,114 +1,107 @@
-# DocPilot：通用文档分析与标注工作台
+# DocPilot · 多文档问答与分析 Agent
 
-> 上传论文或其他文档，按内容自动归档，查看带原文引用的摘要和待核查问题，并下载标注副本。
+上传 PDF、DOCX、Markdown 或 TXT，在同一次请求里查原文、对比多份材料、统计表格。DocPilot 会展示执行步骤和引文位置，方便逐项复核。遇到缺失的证据，会保留已核验的结果，并说明哪些问题还没解决。
 
-## 项目目标
+[运行示例](#运行示例) · [Windows 一键启动](#windows-一键启动) · [工作流程](#工作流程) · [评测结果](#评测结果) · [API](docs/workspace_supervisor.md#api)
 
-默认入口面向论文与其他通用文档。支持 PDF、DOCX、UTF-8 Markdown 和 TXT，按文档内容自动分组，展示研究背景、方法、结果和结论等可定位原文。系统用本地规则标记关键数据和待核查的引用或论据。PDF 和 DOCX 下载同格式标注副本，Markdown 和 TXT 下载 HTML 原文标注视图。摘要与论据核查线索也可以单独下载为 Markdown 报告。
+## 运行示例
 
-解析完成后即可查看摘要、打开原文和下载标注副本。点摘要或标注项里的「在原文中查看」直接定位到正文。PDF 可以切换到标注后的原页版式。证据问答在索引完成后启用。
+> 查询服务期限，并统计表格「金额」合计
 
-启用大模型后，打开「论文速读」会从已解析的章节中提取研究目的、方法、样本、结果和局限，按文档版本缓存通过核验的原文引文。提交「证据问答」会让模型从检索并回查过的文档片段中选择答案证据，两处结果均可回到原文核对。
+将 [设备维护合同节选](docs/supervisor_demo.md) 上传到工作台，等待索引完成，打开「智能助手」并勾选该文档。保持本地模式，输入上面的问题，即可验证两类结果。
 
-配置大模型后，可以在「文档分析」点击「AI 注解数据」。模型接收含已定位数据的正文片段，解释指标、统计口径或业务含义。与候选位置精确一致的建议按文档版本保存，供页面和标注副本复用。
+| 用户要查什么 | 助手如何处理 | 可核对的结果 |
+| --- | --- | --- |
+| 服务期限 | 查找条款，回查原文位置 | 「服务期限：三年。」 |
+| 金额合计 | 读取表格的金额列，执行数值求和 | 设备巡检 120 + 配件更换 30 = **150** |
 
-上传时选择业务用途，可使用合同审阅、招投标对齐和制度分析等专项模块。论文论据提示依赖原文结构和局部线索，适合用来定位人工复核的位置。 [产品需求](docs/product_requirements.md)
+还可以用仓库内的虚构样例测试独立问答、分组统计和跨文档对比。以下示例均可在无模型密钥的环境运行。
 
-项目形态是浏览器 Web 应用：`frontend/` 提供网页界面，`backend/app/` 提供 FastAPI
-接口；其中 `app` 是 Python 包名，不是移动端应用。
-
-```text
-上传 PDF / DOCX / Markdown / TXT
-  -> 统一文档结构、来源坐标和自动归档
-  -> 建立索引
-  -> 提取摘要并标记关键数据与待核查问题
-  -> 对照指定版本原文，生成标注副本
-```
-
-
-## RAG 检索与可复现评测
-
-| 环节 | 实现 |
-| --- | --- |
-| 文档入库 | [分块](backend/app/rag/chunker.py)优先沿自然边界切分，保留重叠、文档版本、页码和全局字符坐标。 |
-| 召回与重排 | [检索入口](backend/app/rag/search.py)按文档范围加载候选，融合中文词法与向量召回，可选 Cross-Encoder 重排。向量和重排异常有独立降级路径。 |
-| 证据问答 | [问答服务](backend/app/services/evidence_answer.py)限定模型从检索候选选取引文，逐字校验并在证据不足时返回无依据。 |
-
-在仓库根目录运行离线词法基线，无需 LLM API 密钥或预下载的向量模型。
-
-~~~powershell
-python -m pip install -e "./backend[dev]"
-python evals/scripts/run_zh_retrieval_smoke.py --lexical-only --output data/generated/lexical-smoke.json
-~~~
-
-已缓存中文 Embedding 模型时，去掉 --lexical-only 可比较词法、向量与 RRF。用 --min-vector-score 比较召回阈值，用 --rerank-model 加入本地 Cross-Encoder 对照。报告含数据哈希、指标、每题候选和 Top 5 漏召标签。小型合成条款集用来检查检索行为，真实合同的引用覆盖和问答质量另行记录。见[评测说明](evals/README.md)。
+| 上传并选中 | 输入 | 预期结果 |
+| --- | --- | --- |
+| [合同节选](docs/supervisor_demo.md) | 服务期限是多久？ | 三年，附原文位置 |
+| [项目开支](docs/assistant_demo.md) | 按类别分组，汇总「金额」 | 设备 1051，人工 800 |
+| [论文 A](docs/comparison_demo_A.md) 和 [论文 B](docs/comparison_demo_B.md)，按 A、B 的顺序勾选 | 对比两篇论文的准确率，计算提高多少个百分点 | 86.4% → 91.2%，提高 **4.8 个百分点** |
 
 ## Windows 一键启动
 
-双击 [`start-docpilot.cmd`](start-docpilot.cmd)，也可以在项目根目录运行 `./start-docpilot.cmd`。前后端就绪后会打开工作台 `http://127.0.0.1:5173`，接口文档位于 `http://127.0.0.1:8000/docs`。在启动窗口按 `Ctrl+C` 停止服务，若出现批处理确认提示，输入 `Y`。只启动服务时可传 `--no-browser`。
-
-第一次启动前，在项目根目录安装依赖。以下命令使用 Python 3.12 和 Node.js 24。
+以下命令使用 Python 3.12 和 Node.js 24。在 PowerShell 中首次安装依赖后，后续可直接双击 [start-docpilot.cmd](start-docpilot.cmd)。
 
 ```powershell
+git clone https://github.com/zhanhjie12/docpilot.git
+cd docpilot
 py -3.12 -m venv backend\.venv
-.\backend\.venv\Scripts\python.exe -m pip install -e "./backend[parsing]"
+.\backend\.venv\Scripts\python.exe -m pip install -e "./backend[parsing,dev,mcp]"
 npm.cmd --prefix frontend ci
+.\start-docpilot.cmd
 ```
 
-后端读取现有 `.env`，按其中的配置选择数据库和模型。若配置了本地 Embedding 或 Rerank，按 [后端说明](backend/README.md) 安装对应的可选依赖。
+启动后打开 [工作台](http://127.0.0.1:5173) 或 [FastAPI 接口文档](http://127.0.0.1:8000/docs)。可加 `--no-browser` 跳过自动打开页面，按 `Ctrl+C` 停止服务。
 
-## 目录说明
+### 选择模型和检索方式
 
-```text
-docpilot/
-├── backend/                 # Python + FastAPI 后端与 Agent 核心
-├── frontend/                # React + TypeScript 前端骨架
-├── infra/                   # Docker、反向代理与部署配置说明
-├── docs/                    # 架构、开发链路与接口约定
-├── evals/                   # 离线评测集、评测脚本与指标说明
-└── data/samples/            # 脱敏或公开的样例文档；不得放真实敏感文件
+无 `.env` 时默认使用本地规则和词法检索。规则问答适用于部分结构明确的条款，开放式问题可能只返回待核对片段。按需在项目根目录创建 `.env`，修改后重启服务。
+
+| 目标 | 配置方法 |
+| --- | --- |
+| 启用在线规划、分项问答和评估 | 设置 `LLM_PROVIDER=openai_compatible`、`LLM_BASE_URL`、`LLM_MODEL` 和 `LLM_API_KEY`。按服务选择 `LLM_WIRE_API=chat_completions` 或 `responses`，再在智能助手中勾选「使用在线模型分流、问答与评估」 |
+| 增加本地向量召回 | 在虚拟环境安装 `./backend[embedding-local]`，设置 `EMBEDDING_PROVIDER=local`。默认使用 `BAAI/bge-small-zh-v1.5`，模型准备好后对已有文档重新索引 |
+| 增加本地重排 | 安装 `./backend[rerank-local]` 并设置 `RERANK_MODEL`。检索候选将交给 Cross-Encoder 重排 |
+
+**数据边界**　默认匿名访问者共用身份，建议只在本机使用。启用在线模型后，问题、文档名、相关摘录、近期上下文和部分工具结果可能发送给模型服务。即使选择「生成计划后暂停」，分流与规划也可能已发出请求。密钥只保存在本地。详见 [配置示例](.env.example) 和 [后端说明](backend/README.md)。
+
+## 工作流程
+
+```mermaid
+flowchart TD
+    A["用户请求 + 1 至 6 份已索引文档"] --> S["Supervisor 校验范围并分流"]
+    S -->|问答| Q["检索原文 · 核验引文"]
+    S -->|分析| P["规划任务 · 校验 DAG"]
+    S -->|混合| P
+    P -->|混合任务先查原文| Q
+    Q -->|混合任务传递核验结果| D["根据已有结果选择工具"]
+    P -->|独立分析| D
+    D --> T["按依赖并行调用工具"]
+    T --> R["评估结果"]
+    R -->|需补充且有剩余预算| L["调整未完成的任务"]
+    L --> D
+    Q -->|独立问答| O["汇总结果、依据和未完成项"]
+    R -->|完成或预算耗尽| O
 ```
 
-后端与前端的详细目录边界、依赖方向和本次结构审查见
-[`docs/architecture.md`](docs/architecture.md)。
-产品范围、功能需求和评测基线见 [`docs/product_requirements.md`](docs/product_requirements.md)。
-前后端与 Agent 的字段、状态和事件约定见 [`docs/api_contract.md`](docs/api_contract.md)。
+- **分流**　[Supervisor](backend/app/agents/workspace_supervisor.py) 在原始分句上决定问答与分析的范围。模型返回分句编号，服务端校验后从原请求还原目标。分流无效时退回本地规则。
+- **证据问答**　[问答流程](backend/app/agents/qa.py) 可用 RRF 融合词法和向量检索。在线模式最多拆出 4 个问题，按文档版本和字符区间回查引文，再对缺失项补检一轮。冲突或缺项会影响完成状态。
+- **任务调度**　[规划器](backend/app/agents/task_planning.py) 将依赖组织成有向无环图（DAG）。例如，比较两篇论文后才能算差值，独立的表格统计可以先执行。[执行器](backend/app/agents/workbench.py) 每轮并行处理最多 3 个就绪任务。外层上限为 8 项任务、12 次工具调用和 2 次重规划，问答另计检索预算。
+- **工具与恢复**　在线模式按 ReAct 流程结合中间结果选择工具，检查结果后决定是否调整计划。[统计工具](backend/app/agents/analysis_tables.py) 用 pandas、DuckDB 和 Decimal 计算。FastAPI 通过 SSE 推送步骤，LangGraph 与 SQLite 保存检查点，支持暂停、恢复和导出报告。
 
-## 推荐开发链路
+前端使用 React、TypeScript 和 Vite。`POST /api/v1/assistant/runs` 传 `mode: "auto"` 启用统一分流。收到 `completed` 事件后仍需检查 `report.complete`，以区分全部完成与部分完成。详见 [接口与示例](docs/workspace_supervisor.md) 和 [功能清单](docs/technology_and_features.md)。
 
-1. **先完成单文档闭环**：`上传 -> PDF/DOCX 文本提取 -> SQLite 记录 -> 文档状态查询`。此阶段不接入 LLM。
-2. **建立可追溯 RAG**：保留 `document_id`、文件名、页码、标题、字符区间、表格坐标等 Metadata；先做检索，再让 LLM 回答。
-3. **加入结构化抽取**：用 Pydantic Schema 约束合同主体、金额、日期、付款节点、条款、待办等输出，失败时有限次重试和降级。
-4. **实现确定性规则审阅**：把公司制度或审阅 Playbook 写成版本化规则；先由规则筛查，再让模型解释风险，避免所有判断都依赖提示词。
-5. **再加 Agent 工作流**：先实现明确的状态机，再引入 Supervisor 路由 Parser、Retriever、Extractor、Comparison、Risk、Verifier 等专家。
-6. **补前端、评测与部署**：展示解析进度、检索证据和任务轨迹；用固定评测集验证引用正确率、抽取准确率与耗时。
+## 评测结果
 
-## MVP 边界
+对独立证据问答接口做了两次配对测试。加入复合问题拆解、逐项引文核验和缺项补检后，RGB 中文信息整合场景中，作答且引文覆盖全部标准关键词的题数从 **8/30 增至 16/30**。
 
-本地工作台使用 `AUTH_REQUIRED=false`，可访问匿名文档。通用摘要是可回放的原文摘录，OCR 页在当前分析中列为待核对。论文外部文献验证、Excel、组织级角色和实时协作留待后续版本。
+| RGB 中文抽样场景 | 调整前 | 调整后 |
+| --- | ---: | ---: |
+| 全部材料相关 | 27/30 | 27/30 |
+| 60% 干扰材料 | 28/30 | 28/30 |
+| 全干扰，要求拒答 | 30/30 | 30/30 |
+| 信息整合 | 8/30 | 16/30 |
+| 共 120 组输入 | 93/120 | 101/120 |
 
-## 项目亮点应如何落地
+全干扰组中有 2 次拒答带核验异常标记。关键词命中不能验证所有语义与统计口径，这组数据仅衡量问答子流程。详见 [样本、计分与复测命令](evals/reports/rgb_qa_paired.md)、[助手决策回归](evals/reports/assistant_decisions_retest.md) 与 [统一分流验证](docs/workspace_supervisor.md#验证)。
 
-- **证据优先**：任何风险或回答都必须返回 `Citation`，无证据则明确拒答或标记待人工确认。
-- **结构化而非纯聊天**：所有抽取、审阅和待办都有 Schema，可导出 JSON/CSV/Markdown。
-- **跨文档能力**：当前比较合同 v1/v2；后续核对招标要求与投标响应、合同与制度的对应关系，并保留双侧原文证据。
-- **可观测 Agent**：记录每个阶段的输入摘要、输出、耗时、模型、Token、错误和重试，不记录敏感原文。
-- **人工兜底**：风险结论区分模型建议与已确认结果，支持审核后导出报告。
+### 本地验证
 
-详细的阶段计划见 [docs/development_chain.md](docs/development_chain.md)。
+```powershell
+.\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_workspace_supervisor.py -q
+.\backend\.venv\Scripts\python.exe -m pytest backend/tests -q
+npm.cmd --prefix frontend run build
+```
 
-基于当前项目状态的 10 个开发日高价值迭代计划见 [development_plan_10_days.md](development_plan_10_days.md)。
+## 适用范围
 
-合同专项 Agent 的执行逻辑位于 `agents/graph.py`，模型辅助位于 `agents/model_assist.py`，规则位于 `playbooks/`。通用分析和标注位于 `services/`。
-## 当前实现
+统计依赖已解析的表格，百分点差值要求两份材料中的指标与样本口径可比。扫描件应先做 OCR。阅读合同时请打开原文复核关键条款，尤其留意例外条件、时间范围和单位。
 
-`POST /api/v1/reviews` 已接入固定的 Agent 工作流：按审阅意图检索、十类合同字段抽取、
-版本化 Playbook 风险规则、数据库原文引用核验和报告编排。任务及节点状态可通过
-`/api/v1/tasks/{task_id}` 和 `/api/v1/reviews/{review_id}/workflow` 查看；风险项可人工批准或驳回。
-批量筛选设置 `deep_analysis=true` 时，只为命中文档创建独立审阅任务。前端可打开审阅、
-查看原文、处理风险并下载 JSON、Markdown 或 CSV 报告。
-证据不足且没有风险项时，可填写人工备注，将审阅以“无法判断”结案；任务不会被记为审阅成功。
-招标文件可提取带原文引用的要求候选，编辑后与投标文件逐项对齐候选证据。
-
-`LLM_PROVIDER=openai_compatible` 可接第三方兼容中转站，支持 Chat Completions 与 Responses 两种协议。审阅模型只选择原文字段和证据，风险说明由规则提供。问答通过本地规则核对原文，依据不足时明确返回「无依据」。离线默认使用 `mock`，配置见 [后端说明](backend/README.md#模型中转站)。自然语言筛选解析、企业真实 Playbook 阈值校准和真实中文质量验收尚未完成。只传筛选 `query` 会返回明确错误，避免误判所有合同命中。
-启动方法见 [backend/README.md](backend/README.md) 和 [frontend/README.md](frontend/README.md)。
+- [多文档对比](docs/document_comparison.md) 包含论文、合同和通用文档的对照方法。
+- [问答与 MCP](docs/qa_agent.md) 介绍本地只读工具和引文定位。
+- [检索评测](evals/README.md) 介绍数据准备、候选召回与重排实验。

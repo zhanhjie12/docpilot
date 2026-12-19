@@ -238,13 +238,22 @@ def test_openapi_matches_documented_paths_and_request_shapes(client):
         for method in operations
         if method in {"get", "post"}
     }
-    assert len(documented) == 36
+    assert len(documented) == 41
+    assert ("post", "/api/v1/assistant/runs") in documented
+    assert ("get", "/api/v1/assistant/runs/{key}/report.xlsx") in documented
     assert documented == published
 
     def resolve(spec):
         if "$ref" in spec:
             return schema["components"]["schemas"][spec["$ref"].rsplit("/", 1)[1]]
         return spec
+
+    comparison = schema["paths"]["/api/v1/research/compare-agent"]["post"]
+    body = resolve(comparison["requestBody"]["content"]["application/json"]["schema"])
+    assert body["required"] == ["version_ids"]
+    assert body["properties"]["version_ids"]["minItems"] == 2
+    assert body["properties"]["version_ids"]["maxItems"] == 6
+    assert body["properties"]["use_model"]["default"] is False
 
     upload = schema["paths"]["/api/v1/documents"]["post"]
     upload_body = resolve(upload["requestBody"]["content"]["multipart/form-data"]["schema"])

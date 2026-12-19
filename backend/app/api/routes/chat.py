@@ -12,53 +12,10 @@ from app.core.exceptions import AppError
 from app.domain.schemas import ChatAskRequest, ChatSessionCreateRequest
 from app.infrastructure.database import SQLiteDatabase, json_dumps, json_loads, utc_now
 from app.infrastructure.providers import EmbeddingProvider, LLMProvider
-from app.rag.citations import replay_chunk_citations
-from app.rag.retriever import RetrievedChunk
-from app.rag.search import search_chunks
-from app.services.evidence_answer import answer_contract_amount, answer_from_evidence, answer_with_model, is_contract_amount_question
+from app.agents.qa import Scope, run_question
 
 
 router = APIRouter()
-
-
-def _select_answer_evidence(
-    results: list[RetrievedChunk],
-    *,
-    min_vector_score: float,
-) -> list[RetrievedChunk]:
-    """Keep a small, coherent evidence set instead of concatenating every hit.
-
-    Lexical overlap is the strongest explainable signal.  When the question
-    and evidence use different wording, retain only vector hits close to the
-    best semantic match.  Search order remains stable and at most three source
-    chunks are exposed as the evidence-only answer.
-    """
-
-    # 没有候选片段时直接返回空集合，让调用方显示“证据不足”。
-    if not results:
-        return []
-    best_lexical = max(item.lexical_score for item in results)
-    best_vector = max(item.vector_score for item in results)
-
-    # 有词法命中时优先保留可解释的重叠结果。
-    if best_lexical > 0:
-        selected = [
-            item
-            for item in results
-            if item.lexical_score >= best_lexical * 0.5
-        ]
-    # 没有词法命中时，只保留接近最佳语义分数的结果，避免低相关片段污染回答。
-    elif best_vector >= min_vector_score:
-        relative_threshold = max(min_vector_score, best_vector * 0.9)
-        selected = [
-            item
-            for item in results
-            if item.vector_score >= relative_threshold
-        ]
-    else:
-        selected = []
-    # 限制证据数量，保证响应短且每条引用都能在页面上展开查看。
-    return selected[:3]
 
 
 def _require_session_scope(
@@ -180,63 +137,25 @@ async def ask_question(
     _require_session_scope(db, session, payload)
 
     settings = request.app.state.settings
-    # 检索包含磁盘和向量计算，因此放入线程池以保护异步事件循环。
-    results = await run_in_threadpool(
-        search_chunks,
-        db,
-        payload.question,
-        document_ids=payload.document_ids or (),
-        version_ids=payload.version_ids or (),
-        top_k=payload.top_k,
-        embedding_provider=embedding_provider,
-        min_vector_score=settings.embedding_min_score,
-        reranker=reranker,
-        rerank_candidates=settings.rerank_candidates,
+    scope = Scope(
+        db=db, documents=tuple(payload.document_ids or ()), versions=tuple(payload.version_ids or ()),
+        owner=owner_id, model=llm_provider, embedding=embedding_provider, reranker=reranker,
+        top_k=payload.top_k, min_score=settings.embedding_min_score,
+        rerank_candidates=settings.rerank_candidates, session_id=session_id,
     )
-    results = _select_answer_evidence(
-        results,
-        min_vector_score=settings.embedding_min_score,
-    )
-
-    citations = replay_chunk_citations(
-        db, [item.chunk for item in results], owner_id, explicit_versions=tuple(payload.version_ids or ()),
-    )
-    if is_contract_amount_question(payload.question):
-        answer = await run_in_threadpool(
-            answer_contract_amount, db, citations,
-            document_ids=payload.document_ids, version_ids=payload.version_ids,
-        )
-    else:
-        answer = answer_from_evidence(payload.question, citations)
-    answer = await run_in_threadpool(answer_with_model, payload.question, citations, answer, llm_provider)
+    answer = await run_in_threadpool(run_question, scope, payload.question)
     now = utc_now()
-    # 用户问题和助手证据都持久化，刷新页面后仍可查看完整对话。
-    db.run(
-        "INSERT INTO chat_messages("
-        "message_id,session_id,role,content,citations,created_at"
-        ") VALUES(?,?,?,?,?,?)",
-        (
-            f"msg_{uuid4().hex}",
-            session_id,
-            "user",
-            payload.question,
-            "[]",
-            now,
-        ),
-    )
-    db.run(
-        "INSERT INTO chat_messages("
-        "message_id,session_id,role,content,citations,created_at"
-        ") VALUES(?,?,?,?,?,?)",
-        (
-            f"msg_{uuid4().hex}",
-            session_id,
-            "assistant",
-            answer["answer"] or answer["reason"],
-            json_dumps(answer["citations"]),
-            now,
-        ),
-    )
+    # 问答成对写入，后续追问不会读到一次失败写入的半条记录。
+    with db.transaction() as conn:
+        conn.executemany(
+            "INSERT INTO chat_messages(message_id,session_id,role,content,citations,created_at,agent_trace) "
+            "VALUES(?,?,?,?,?,?,?)",
+            [
+                (f"msg_{uuid4().hex}", session_id, "user", payload.question, "[]", now, "{}"),
+                (f"msg_{uuid4().hex}", session_id, "assistant", answer["answer"] or answer["reason"],
+                 json_dumps(answer["citations"]), now, json_dumps(answer["agent_trace"])),
+            ],
+        )
     return answer
 
 
@@ -259,7 +178,7 @@ async def list_chat_messages(
             status_code=404,
         )
     rows = db.all(
-        "SELECT * FROM chat_messages WHERE session_id=? ORDER BY created_at",
+        "SELECT * FROM chat_messages WHERE session_id=? ORDER BY rowid",
         (session_id,),
     )
     return {
@@ -270,6 +189,7 @@ async def list_chat_messages(
                 "role": row["role"],
                 "content": row["content"],
                 "citations": json_loads(row["citations"], []),
+                "agent_trace": json_loads(row["agent_trace"], {}),
                 "created_at": row["created_at"],
             }
             for row in rows

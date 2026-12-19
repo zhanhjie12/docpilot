@@ -575,6 +575,20 @@ POST /api/v1/research/compare
 
 请求包含 `version_ids`（2 至 6 篇不同科研论文的已解析版本）和可选的 `question`（1 至 500 字符的研究问题）。只传版本时直接对照论文速读的五项证据，`question` 和 `evidence.question` 返回 `null`。填写问题时，所选版本需要已索引，`evidence.question` 返回每篇论文与问题相关的原文。`papers` 按传入顺序返回文档 ID、版本 ID、标题和 `evidence`，证据格的值为原文引用或 `null`。不存在或无法访问的版本返回 `404`，论文类型或处理状态不符合条件时返回 `409`。
 
+## 16. 多文档对比 Agent
+
+```http
+POST /api/v1/research/compare-agent
+```
+
+```json
+{"version_ids":["ver_a","ver_b"],"profile":"auto","question":"研究使用了哪些数据集？","use_model":false}
+```
+
+`version_ids` 必填，选择 2 至 6 份不同文档的具体版本。`profile` 可选 `auto`、`research`、`contract` 或 `general`。有 `question` 时，该问题须为 1 至 500 字符的非空文本，所选版本须已索引。省略问题时只需已解析。`use_model` 默认关闭，开启后允许将问题和匹配的摘录交给配置的大模型归纳。
+
+`documents` 按请求顺序返回文档、版本、逐维度 `evidence`、处理步骤、耗时和警告。`rows` 返回各维度的原文分组、缺项、摘要与可选的数值摘录。`notes` 中每条模型解读的 `refs` 至少指向同一维度的两份文档。所有数组索引从 0 开始。模型不可用时仍返回原文矩阵和 `model_status`。无法访问的版本返回 404，状态未就绪返回 409，参数或版本组合无效返回 422。
+
 The local backend implements the document, task, screening, chat, review, policy and tender
 paths described above. These paths return persisted results when the service
 starts with its lifespan (`uvicorn app.main:app`).
@@ -586,3 +600,26 @@ risks. Screening can create child review tasks for matched documents. Optional
 model assistance appears only as `model_assistance` drafts in the verified
 report; it does not change a Playbook hit or severity. Natural-language
 condition parsing and real Chinese business-quality acceptance remain later work.
+
+## 17. 文档任务助手
+
+```http
+POST /api/v1/assistant/runs
+GET /api/v1/assistant/runs/{key}
+POST /api/v1/assistant/runs/{key}/resume
+GET /api/v1/assistant/runs/{key}/report.xlsx
+```
+
+提交 1 至 6 份不同已索引文档的 `version_ids` 和最长 500 字符的 `goal`。`online`、`pause_after_plan` 默认为 false。`previous` 为同一用户、相同版本序列的已完成任务标识。创建与继续以 SSE 返回 started、progress 和 completed、paused 或 failed。查询返回任务状态、暂停或失败前保存的步骤以及已完成的结果。版本失效或范围变化需重新创建任务。未完成任务无法导出 Excel。
+
+执行过程包含 plan、decision、execute、reflect、replan、verify。每条 trace 可包含 tasks 快照，其中 documents 是从 1 开始的勾选序号，depends_on 是前置任务 ID 数组，status 可取 pending、running、retry、done、blocked。报告的 evidence.document、changes.base 及 changes.target 仍使用从 0 开始的文档下标。
+
+completed 事件表示流程结束。report.complete 为 false 时仍可导出部分结果，请检查 tasks 和 warnings。report.replans 记录重规划次数，rounds 为模型请求次数，calls 为工具请求次数。启用 online 后先调用模型生成计划，pause_after_plan 在计划生成后暂停，尚未执行工具。
+
+## 18. 智能助手
+
+第 17 节接口传入 `mode: "auto"` 启用 [Supervisor](workspace_supervisor.md#api)。省略 `mode` 或传入 `"task"` 时继续运行原任务流程。在线模式的分流和规划都可能发起模型请求。暂停时还没有执行检索或统计。
+
+- `report.supervisor.route` 记录 `qa`、`task`、`hybrid` 或 `blocked`，分别表示证据问答、任务分析、混合请求或范围受限。
+- `report.question_result` 包含问答步骤和候选片段。`report.evidence` 保存可复核的依据。
+- `completed` 表示流程已结束。`report.complete` 为假时，请一并检查 `warnings` 和各子任务，避免将部分结果视为完整结论。

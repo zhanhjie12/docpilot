@@ -1,0 +1,103 @@
+{
+  "dataset_id": "zh_procurement_e2e_v1",
+  "labels_sha256": "28ccc0187c31f21eb20e676a0b177e22c558db350b672651701469f9418f0818",
+  "annotation_status": {
+    "pending_human_review": 10
+  },
+  "configuration": {
+    "device": "lexical",
+    "embedding_model": null,
+    "ocr": true,
+    "parser": "1.28.2",
+    "top_k": 5,
+    "playbook": "1.1.0",
+    "llm_provider": "mock",
+    "reranker": "disabled",
+    "auth_required": false
+  },
+  "scope": "Local development set, used for tuning. Pending human review. No live LLM. Timing is single-run and sensitive to system load.",
+  "before": {
+    "pilot_documents": 9,
+    "executed_qa": 30,
+    "answerable": 21,
+    "unanswerable": 9,
+    "qa": {
+      "correct_answer": 7,
+      "false_refusal": 14,
+      "correct_refusal": 9
+    },
+    "gold_page_hits": 14,
+    "qa_citations": 70,
+    "qa_citations_replayed": 70,
+    "question": {
+      "n": 30,
+      "p50_ms": 31.83,
+      "p95_ms": 36.59
+    }
+  },
+  "after": {
+    "pilot_documents": 9,
+    "executed_qa": 30,
+    "answerable": 21,
+    "unanswerable": 9,
+    "qa": {
+      "correct_answer": 16,
+      "correct_refusal": 9,
+      "false_refusal": 5
+    },
+    "gold_page_hits": 17,
+    "qa_citations": 74,
+    "qa_citations_replayed": 74,
+    "question": {
+      "n": 30,
+      "p50_ms": 30.8,
+      "p95_ms": 66.65
+    }
+  },
+  "changed_outcomes": {
+    "cn_proc_001/late_fee": [
+      "false_refusal",
+      "correct_answer"
+    ],
+    "cn_proc_002/payment": [
+      "false_refusal",
+      "correct_answer"
+    ],
+    "cn_proc_003/payment": [
+      "false_refusal",
+      "correct_answer"
+    ],
+    "cn_proc_004/late_fee": [
+      "false_refusal",
+      "correct_answer"
+    ],
+    "cn_proc_006/retention": [
+      "false_refusal",
+      "correct_answer"
+    ],
+    "cn_proc_007/duration": [
+      "false_refusal",
+      "correct_answer"
+    ],
+    "cn_proc_008/prepayment": [
+      "false_refusal",
+      "correct_answer"
+    ],
+    "cn_proc_010/amount": [
+      "false_refusal",
+      "correct_answer"
+    ],
+    "cn_proc_010/late_fee_first": [
+      "false_refusal",
+      "correct_answer"
+    ]
+  },
+  "remaining_false_refusals": [
+    "cn_proc_002/amount",
+    "cn_proc_005/amount",
+    "cn_proc_005/payment",
+    "cn_proc_006/amount",
+    "cn_proc_007/amount"
+  ],
+  "split": "pilot"
+}
